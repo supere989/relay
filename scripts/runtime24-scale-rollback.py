@@ -702,9 +702,19 @@ def main():
         verify_capacity(json.loads(args.inventory.read_text()), json.loads(args.verify_size.read_text()))
         print("Current inventory fits the verified rehearsal envelope")
         return
-    guest = os.environ.get("CHATMAIL_ISOLATED_KVM_GUEST") == "1" and subprocess.run(
-        ["systemd-detect-virt", "--vm", "--quiet"], timeout=5
-    ).returncode == 0
+    guest = False
+    if os.environ.get("CHATMAIL_ISOLATED_KVM_GUEST") == "1":
+        guest_uuid = os.environ.get("CHATMAIL_RUNTIME_GUEST_UUID", "").lower()
+        detected = subprocess.run(
+            ["systemd-detect-virt", "--vm"], timeout=5, capture_output=True, text=True
+        )
+        guest = (
+            detected.returncode == 0
+            and detected.stdout.strip() == "kvm"
+            and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", guest_uuid)
+            and Path("/sys/class/dmi/id/product_uuid").read_text().strip().lower() == guest_uuid
+            and Path("/etc/hostname").read_text().strip() == "dc-stage.ansrlabs.org"
+        )
     require(
         os.geteuid() == 0
         and os.environ.get("CHATMAIL_ISOLATED_LAB") == "1"
