@@ -7,9 +7,18 @@ DOMAIN = "dc-stage.ansrlabs.org"
 CONFIG_ROOT = "/etc/chatmail-stage"
 POSTFIX_ROOT = "/etc/postfix-chatmail-stage"
 MAIL_ROOT = "/var/spool/chatmail-stage"
-SIZE_LIMIT = 30 * 1024 * 1024
+SIZE_LIMIT = 200 * 1024 * 1024
 OUTGOING = 10080
 REINJECT = 10025
+
+
+def mirror_dovecot_limit(config):
+    """Override the isolated native fixture's 30 MiB policy only for the VPS mirror."""
+    pattern = r"(?m)^quota_mail_size\s*=\s*\d+[ \t]*$"
+    result, count = re.subn(pattern, f"quota_mail_size = {SIZE_LIMIT}", config)
+    if count != 1:
+        raise ValueError("expected exactly one numeric quota_mail_size in the native profile")
+    return result
 
 
 def validate_localparts(localparts):

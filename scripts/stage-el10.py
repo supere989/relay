@@ -29,6 +29,7 @@ from cmdeploy.el10_stage import (  # noqa: E402
     POSTFIX_ROOT,
     REINJECT,
     SIZE_LIMIT,
+    mirror_dovecot_limit,
     render_postfix,
     validate_localparts,
 )
@@ -426,6 +427,8 @@ def install(args):
         ),
     )
     for name, content in render_config.items():
+        if name == "dovecot.conf":
+            content = mirror_dovecot_limit(content)
         write(ROOT / name, content)
     shutil.copyfile(
         SOURCE / "cmdeploy/src/cmdeploy/dovecot/push_notification.lua",

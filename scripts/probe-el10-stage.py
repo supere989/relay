@@ -137,6 +137,12 @@ def probe(startup_probe):
         require(code >= 400, "unauthenticated submission was accepted")
         smtp.rset()
         smtp.login(sender, sender_pass)
+        limit = 200 * 1024 * 1024
+        require(smtp.esmtp_features.get("size") == str(limit), "SMTP limit differs from the VPS")
+        require(smtp.mail(sender, [f"SIZE={limit + 1}"])[0] == 552, "oversize mail accepted")
+        smtp.rset()
+        require(smtp.mail(sender, [f"SIZE={limit}"])[0] == 250, "mail at the limit refused")
+        smtp.rset()
         require(smtp.mail(sender)[0] == 250, "staging envelope sender refused")
         require(smtp.rcpt("outside@example.invalid")[0] >= 500, "external recipient was accepted")
         smtp.rset()

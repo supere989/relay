@@ -3,9 +3,19 @@ import re
 import pytest
 
 from cmdeploy.el10_stage import DOMAIN, OUTGOING, REINJECT, SIZE_LIMIT, render_postfix
+from cmdeploy.el10_stage import mirror_dovecot_limit
+
+
+def test_mirror_dovecot_limit():
+    config = "quota_mail_size = 31457280\n"
+    assert mirror_dovecot_limit(config) == "quota_mail_size = 209715200\n"
+    for invalid in ("", config * 2):
+        with pytest.raises(ValueError):
+            mirror_dovecot_limit(invalid)
 
 
 def test_stage_uses_authenticated_submission_and_no_external_delivery():
+    assert SIZE_LIMIT == 209715200
     rendered = render_postfix(["stagebot", "stagepeer"], "/test/cert", "/test/key")
     assert "smtpd_sasl_auth_enable=yes" in rendered["master.cf"]
     assert "smtpd_tls_wrappermode=yes" in rendered["master.cf"]
