@@ -14,17 +14,18 @@ import time
 CONFIG = "/etc/chatmail-stage/chatmail.ini"
 RECEIVER = Path("/var/lib/chatmail-stage/receiver")
 PORT = 10088
+KEY_FILES = (
+    ("dovecot.pem", "tls.pem", "root"),
+    ("postfix.pem", "tls.pem", "postfix"),
+    ("opendkim.private", "opendkim.private", "vmail"),
+)
 
 
 def keys():
     credentials = Path(os.environ["CREDENTIALS_DIRECTORY"])
     runtime = Path(os.environ["RUNTIME_DIRECTORY"])
     runtime.chmod(0o751)
-    for name, source, group in (
-        ("dovecot.pem", "tls.pem", "root"),
-        ("postfix.pem", "tls.pem", "postfix"),
-        ("opendkim.private", "opendkim.private", "vmail"),
-    ):
+    for name, source, group in KEY_FILES:
         destination = runtime / name
         temporary = destination.with_suffix(".tmp")
         with temporary.open("xb") as handle:
@@ -34,6 +35,16 @@ def keys():
         shutil.chown(temporary, user="root", group=group)
         temporary.replace(destination)
     subprocess.run(["restorecon", "-RF", str(runtime)], check=True, timeout=20)
+
+
+def clear_keys():
+    runtime = Path(os.environ["RUNTIME_DIRECTORY"])
+    if runtime != Path("/run/chatmail-stage-keys") or runtime.is_symlink():
+        raise RuntimeError("invalid staging key runtime directory")
+    for name, _, _ in KEY_FILES:
+        path = runtime / name
+        path.unlink(missing_ok=True)
+        path.with_suffix(".tmp").unlink(missing_ok=True)
 
 
 class PushHandler(BaseHTTPRequestHandler):
@@ -108,6 +119,8 @@ def main():
     mode, = sys.argv[1:]
     if mode == "keys":
         keys()
+    elif mode == "clear-keys":
+        clear_keys()
     elif mode == "push":
         with HTTPServer(("127.0.0.1", PORT), PushHandler) as server:
             server.serve_forever()

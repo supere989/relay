@@ -12,7 +12,10 @@ Iniconfig, Filelock, Psutil and the reviewed RPM's dependencies. Use private VM
 networking or loopback-only port forwards. SMTPS listens on 465 and IMAPS on
 993. The private TLS CA and leaf are generated on the VM. Keep this CA scoped
 to the staging client. The service TLS and DKIM keys persist as encrypted
-systemd credentials and load into RAM at startup.
+systemd credentials and load into RAM at startup. The key service removes
+the plaintext runtime files when it stops. The labeled directory and
+Dovecot's own runtime directory persist on tmpfs until reboot to avoid
+requiring cleanup permissions for systemd's generic domain.
 
 Retain the signed AlmaLinux Dovecot ``1:2.3.21-22.el10_3.x86_64`` package as
 the dependency provider for ``libssl_iostream_openssl.so`` and leave its stock

@@ -265,10 +265,12 @@ def units():
     start_key = (
         "RemainAfterExit=yes\n"
         "UMask=0077\nRuntimeDirectory=chatmail-stage-keys\n"
+        "RuntimeDirectoryPreserve=yes\n"
         f"LoadCredentialEncrypted=tls.pem:{CONFIG_ROOT}/tls.cred\n"
         f"LoadCredentialEncrypted=opendkim.private:{CONFIG_ROOT}/dkim.cred\n"
         "ExecStartPre=/usr/bin/install -d -m 0700 /run/rpm-audit\n"
         "ExecStartPre=/usr/sbin/restorecon -RF /run/rpm-audit\n"
+        f"ExecStopPost={PYTHON} {script} clear-keys\n"
     )
     ini = CONFIG_ROOT + "/chatmail.ini"
     package_env = "Environment=PYTHONPATH=/etc/chatmail-stage/source\n"
@@ -293,6 +295,7 @@ def units():
                     "chatmail-stage-lastlogin.service chatmail-stage-doveauth.service",
                     options="Restart=on-failure\nLimitNOFILE=30000\n"
                     "RuntimeDirectory=chatmail-stage-dovecot\n"
+                    "RuntimeDirectoryPreserve=yes\n"
                     + labeling + "chatmail-stage-dovecot\n"),
             service("Staging outbound Filtermail", f"{CONFIG_ROOT}/filtermail {ini} outgoing",
                     after="chatmail-stage-keys.service", options=common + "Environment=RUST_LOG=info\n"),
