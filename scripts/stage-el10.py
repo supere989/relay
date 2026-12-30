@@ -429,6 +429,8 @@ def install(args):
         ROOT / "push_notification.lua",
     )
     directory(Path("/var/lib/chatmail-stage-dovecot"))
+    if not Path("/var/lib/postfix").exists():
+        run("install", "-d", "-o", "postfix", "-g", "postfix", "-m", "0700", "/var/lib/postfix")
     relabel()
     module = ROOT / "chatmail_stage_el10.cil"
     shutil.copyfile(SOURCE / "scripts/chatmail-stage-el10.cil", module)
