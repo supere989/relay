@@ -37,8 +37,14 @@
       },
       "source_dispositions_sha256": "6367c4d62def160792828e9b6d11d8b9b63a24c73b1e3eb4ef87e7e81b241bd2",
       "required_modules": ["libauthdb_lua.so", "lib01_mail_lua_plugin.so", "lib20_push_notification_plugin.so", "lib22_push_notification_lua_plugin.so", "lib90_sieve_plugin.so"],
-      "promotion": {"approved": false},
-      "unresolved": ["full EL10 deployment package/service/SELinux acceptance is separate from the isolated native runtime", "external mobile push receipt and full filtermail/SMTP integration require staging", "production storage transition and post-write rollback require operator review", "legacy updater must be migrated before production publication"]
+      "promotion": {
+        "approved": false,
+        "staging_target": "dc-stage.ansrlabs.org",
+        "rpm_signer_fingerprint": "031910386E143C85FB1F4E117756B0B8B3E80C91",
+        "reviewed_manifest_sha256": "d82193ca82cadff058f0714fd708dbe71d20bea34b334e196042e90ba835d75c",
+        "reviewed_rpm_sha256": "483385b1c52e266f062887ae4c79eeca84631b350afb8e14ca585f9326c1429c",
+        "mobile_device_waived": true
+      }
     },
     "alma10-chatmail02-security-candidate": {
       "id": "alma10-chatmail02-security-candidate",

@@ -19,27 +19,48 @@ def main():
     parser.add_argument("--build-manifest")
     parser.add_argument("--runtime-rpm")
     parser.add_argument("--regression")
+    parser.add_argument("--release-key", help="public key for the locked RPM signing fingerprint")
+    parser.add_argument(
+        "--promotion-receipt", action="append", default=[], metavar="CHECK=FILE",
+        help="reviewed staging receipt for a native release check",
+    )
+    parser.add_argument("--production-target", help="hostname for the proposed production deployment")
     args = parser.parse_args()
     lock = load_lock(args.lock)
-    facts = json.loads(Path(args.facts).read_text()) if args.facts else None
-    if facts is not None:
-        facts["_file_sha256"] = hashlib.sha256(
-            Path(args.facts).read_bytes()
-        ).hexdigest()
-    if args.build_manifest or args.runtime_rpm or args.regression:
+    facts = None
+    if args.facts:
+        source = Path(args.facts).read_bytes()
+        facts = json.loads(source)
+        facts["_file_sha256"] = hashlib.sha256(source).hexdigest()
+    verified_build = None
+    receipts = {}
+    if any((args.build_manifest, args.runtime_rpm, args.regression, args.release_key,
+            args.promotion_receipt, args.production_target)):
         if not (args.facts and args.build_manifest and args.runtime_rpm):
             parser.error(
                 "native evidence requires --facts, --build-manifest and --runtime-rpm"
             )
-        from .runtime_bundle import verify
+        from .runtime_bundle import PROMOTION_CONTRACTS, verify
 
-        facts["build_evidence"] = verify(
-            lock["profiles"][args.profile],
-            args.build_manifest,
-            args.runtime_rpm,
-            args.regression,
-        )
-    report = check(lock, args.profile, facts=facts)
+        for item in args.promotion_receipt:
+            name, _, path = item.partition("=")
+            if name not in PROMOTION_CONTRACTS or not path or name in receipts:
+                parser.error("supply at most one CHECK=FILE receipt for each known native check")
+            receipts[name] = path
+        profile = lock["profiles"].get(args.profile, {})
+        if profile.get("runtime_kind") != "bundled-upstream":
+            parser.error("native release evidence requires a bundled-upstream profile")
+        try:
+            verified_build = verify(
+                profile, args.build_manifest, args.runtime_rpm,
+                args.regression, release_key=args.release_key,
+            )
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    report = check(
+        lock, args.profile, facts=facts, verified_build=verified_build,
+        promotion_receipts=receipts, production_target=args.production_target,
+    )
     content = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
         Path(args.output).write_text(content)

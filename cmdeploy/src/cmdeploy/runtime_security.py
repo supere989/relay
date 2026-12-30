@@ -93,7 +93,10 @@ def advisory_result(advisory, profile, now, maximum_days):
     return "fixed", "reviewed source fix maps to the exact signed runtime binary"
 
 
-def check(lock, profile_id, facts=None, now=None):
+def check(
+    lock, profile_id, facts=None, now=None, *, verified_build=None,
+    promotion_receipts=None, production_target=None,
+):
     now = now or datetime.now(timezone.utc)
     if lock.get("schema_version") != 1:
         raise ValueError("unsupported runtime lock schema")
@@ -107,7 +110,9 @@ def check(lock, profile_id, facts=None, now=None):
         from .runtime_bundle import check as check_bundle
 
         return check_bundle(
-            profile, facts or {}, now, lock["policy"]["maximum_evidence_age_days"]
+            profile, facts or {}, now, lock["policy"]["maximum_evidence_age_days"],
+            verified_build=verified_build, promotion_receipts=promotion_receipts,
+            production_target=production_target,
         )
     findings = []
     source = facts if facts is not None else lock.get("captured_facts", {})

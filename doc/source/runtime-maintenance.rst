@@ -99,16 +99,51 @@ receipt linkage. Source dispositions alone cannot qualify an artifact. A
 security-qualified local candidate may remain unsigned, unpromoted and blocked
 for full EL10 deployment; those are separate, visible outcomes.
 
+For a signed candidate, provide ``--release-key`` with the public release key.
+The audit checks its full primary fingerprint against the profile before
+verifying a snapshot of the RPM with ``rpmkeys`` in a temporary trust database.
+The signature and package digests must verify. A manifest flag alone provides
+no release trust.
+
+Provide the four independently reviewed staging receipts as repeated
+``--promotion-receipt CHECK=FILE`` options. The check names are
+``el10_deployment``, ``push_delivery``, ``legacy_updater`` and
+``storage_rollback``. Each JSON receipt contains ``schema_version`` 1, the
+``check`` name, ``profile``, exact ``staging_target`` hostname, UTC
+``checked_at`` timestamp, signed ``rpm_sha256``, ``manifest_sha256``,
+``relay_revision`` for the combined deployed Relay tree and observed
+``contracts``. The report records missing, invalid, unreviewed and verified
+checks separately. Pin each reviewed file under ``promotion.receipt_sha256``.
+The push receipt must exercise the complete staging SMTP-to-notification path.
+Record ``mobile_device_confirmed`` separately. An explicit operator waiver in
+``promotion.mobile_device_waived`` leaves the mobile result false.
+
+Production approval binds the signed RPM, build manifest, native regression,
+trusted release identity and reviewed staging receipts to the target. Pass the
+exact hostname with ``--production-target`` for the final preflight. The audit
+prints the qualification outcome and schedules no installation.
+
 The optional ``scripts/runtime24-rollback-rehearsal.py`` extends the pinned
-native lab in its disconnected EL10 container. It accepts one message with
-LMTP and another with IMAP on 2.4, replays both through legacy 2.3 IMAP into a
-separate pre-write recovery copy, then restarts 2.3 to verify the complete
-INBOX. It requires identical UIDVALIDITY, retained UIDs, dates, flags and
-payloads. Candidate data is checked after replay. A changed baseline, deleted
-message, UID gap or changed persistent flag fails before append. When replay
-fails after an append, repeat on a fresh recovery copy. The fixture uses one
-preexisting INBOX and contiguous appends. The audit exposes this synthetic
-result separately and retains the production rollback hold.
+native lab in its disconnected EL10 container. It exercises two synthetic
+accounts, each with an INBOX and Archive folder. Post-cutover operations
+include LMTP and IMAP delivery, flag changes and expunges that leave
+interior and trailing UID gaps.
+
+The replay preflights the complete inventory and UID metadata before it writes
+to the recovery copy. Each append must acknowledge the expected UID. Temporary
+messages advance UID allocation across known gaps and targeted UID EXPUNGE
+removes them without expunging retained messages flagged for deletion. Exact
+UIDVALIDITY, UIDNEXT, flags, timestamps and message bytes are verified after
+replay and after a legacy Dovecot restart. The original pre-write snapshot and
+candidate data are checked for changes.
+
+The receipt records message and mailbox counts, discarded UIDs, flag changes,
+and a replay whose append succeeded but lost its acknowledgement. Reuse of
+that partial copy fails preflight. The rehearsal creates a fresh recovery
+copy for the successful run. The audit exposes this bounded synthetic evidence
+separately. Production restore still requires evidence for the deployed
+storage and mailbox workload. The rehearsal refuses account or folder
+topology changes and oversized fixtures.
 
 CI publishes artifacts and status only. It creates no production-consumable
 release, performs no remote activation and sends no messages. This matters
