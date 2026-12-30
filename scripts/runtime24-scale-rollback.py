@@ -311,6 +311,9 @@ plugin {{
 def daemon(root, store, label, version, secret_hash, owner):
     run = root / label
     run.mkdir(mode=0o755)
+    # The guest wrapper uses umask 077. Auth workers need to traverse
+    # this directory to read the synthetic passwd-file.
+    run.chmod(0o711)
     port = loopback_port()
     config = config_for(run, store, secret_hash, port, version, owner)
     if version == "2.4":
