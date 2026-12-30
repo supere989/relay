@@ -1,5 +1,6 @@
 """Helpers launched by the isolated EL10 staging systemd units."""
 
+import ctypes
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import logging
@@ -75,6 +76,32 @@ def metadata():
     metadata.main()
 
 
+def label_dict_listener():
+    from chatmaild import dictproxy
+
+    libselinux = ctypes.CDLL("libselinux.so.1", use_errno=True)
+    set_context = libselinux.setsockcreatecon
+    set_context.argtypes = [ctypes.c_char_p]
+    set_context.restype = ctypes.c_int
+
+    def checked_context(value):
+        if set_context(value) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    class LabeledListener(dictproxy.CustomThreadingUnixStreamServer):
+        def __init__(self, *args, **kwargs):
+            # Scope the label to creation of the AF_UNIX listener. Notifier
+            # worker threads must retain their ordinary network socket labels.
+            checked_context(b"system_u:object_r:chatmail_stage_dict_socket_t:s0")
+            try:
+                super().__init__(*args, **kwargs)
+            finally:
+                checked_context(None)
+
+    dictproxy.CustomThreadingUnixStreamServer = LabeledListener
+
+
 def main():
     if Path("/etc/hostname").read_text().strip() != "dc-stage.ansrlabs.org":
         raise SystemExit("staging service hostname mismatch")
@@ -85,10 +112,12 @@ def main():
         with HTTPServer(("127.0.0.1", PORT), PushHandler) as server:
             server.serve_forever()
     elif mode == "metadata":
+        label_dict_listener()
         metadata()
     elif mode == "lastlogin":
         from chatmaild import lastlogin
 
+        label_dict_listener()
         sys.argv[1:] = ["/run/chatmail-stage-lastlogin/lastlogin.socket", CONFIG]
         lastlogin.main()
     elif mode == "auth":

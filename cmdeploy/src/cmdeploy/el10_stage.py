@@ -10,17 +10,16 @@ MAIL_ROOT = "/var/spool/chatmail-stage"
 SIZE_LIMIT = 30 * 1024 * 1024
 OUTGOING = 10080
 REINJECT = 10025
-PUSH = 10088
 
 
 def validate_localparts(localparts):
     if (
         not 2 <= len(localparts) <= 8
-        or len(set(localparts)) != len(localparts)
         or any(
             not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,31}", name)
             for name in localparts
         )
+        or len(set(localparts)) != len(localparts)
     ):
         raise ValueError("provide two to eight unique, lowercase staging mailbox names")
 

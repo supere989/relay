@@ -17,6 +17,7 @@ Contributions and feedback welcome through the https://github.com/chatmail/relay
     migrate
     overview
     runtime-maintenance
+    el10-staging
     drive-archive
     archive-manager
     archive-manager-operations

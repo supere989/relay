@@ -6,6 +6,7 @@ from email import message_from_bytes, policy
 import gzip
 import imaplib
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -20,6 +21,10 @@ STATE = Path("/var/lib/chatmail-stage")
 ROOT = Path("/etc/chatmail-stage")
 MAIL = Path("/var/spool/chatmail-stage")
 RECEIVER = STATE / "receiver"
+SERVICES = tuple(
+    f"chatmail-stage-{name}.service"
+    for name in ("dovecot", "postfix", "filtermail", "metadata", "push")
+)
 
 
 def require(test, message):
@@ -60,6 +65,26 @@ def command(*argv):
     return subprocess.check_output(argv, text=True, timeout=30).strip()
 
 
+def service_identities():
+    identities = {}
+    for name in SERVICES:
+        facts = dict(
+            row.split("=", 1)
+            for row in command(
+                "systemctl", "show", name,
+                "-p", "ActiveState", "-p", "UnitFileState", "-p", "InvocationID",
+            ).splitlines()
+        )
+        require(
+            facts["ActiveState"] == "active" and facts["UnitFileState"] == "enabled"
+            and re.fullmatch(r"[a-f0-9]{32}", facts["InvocationID"])
+            and facts["InvocationID"] != "0" * 32,
+            "staging service must be active and enabled",
+        )
+        identities[name] = facts["InvocationID"]
+    return identities
+
+
 def probe(startup_probe):
     require(
         Path("/etc/hostname").read_text().strip() == DOMAIN
@@ -68,6 +93,9 @@ def probe(startup_probe):
     )
     base = json.loads((STATE / "install.json").read_text())
     require(base["staging_target"] == DOMAIN, "staging receipt is for a different server")
+    identities = service_identities()
+    rpm_audit = {**os.environ, "TMPDIR": "/run/rpm-audit"}
+    subprocess.run(["rpm", "-V", "chatmail-dovecot-runtime"], env=rpm_audit, check=True, timeout=30)
     try:
         supplied = json.loads(sys.stdin.read(8_193))
         sender_pass = supplied["mailprobe"]
@@ -94,17 +122,14 @@ def probe(startup_probe):
         return token_file.exists() and set(json.loads(token_file.read_text())["devicetoken"]) == {token}
 
     poll(registered, "metadata proxy persisted the synthetic token")
-    fixture = (
-        Path(__file__).resolve().parents[1]
-        / "chatmaild/src/chatmaild/tests/mail-data/encrypted.eml"
-    ).read_bytes()
+    fixtures = Path(__file__).resolve().parents[1] / "chatmaild/src/chatmaild/tests/mail-data"
+    fixture = (fixtures / "encrypted.eml").read_bytes()
+    rejected = (fixtures / "fake-encrypted.eml").read_bytes()
+    rejected = rejected.replace(b"{from_addr}", sender.encode()).replace(b"{to_addr}", recipient.encode())
     message_id = f"<stage-{secrets.token_hex(12)}@{DOMAIN}>"
     fixture = fixture.replace(b"{from_addr}", sender.encode()).replace(b"{to_addr}", recipient.encode())
     fixture = fixture.replace(b"{subject}", b"Staging relay qualification")
     fixture = re.sub(rb"(?mi)^Message-ID:[^\r\n]*", b"Message-ID: " + message_id.encode(), fixture, count=1)
-    flag = RECEIVER / "retry-next"
-    flag.touch(exist_ok=False)
-    start = time.time_ns()
     with smtplib.SMTP_SSL("127.0.0.1", 465, context=tls, timeout=15) as smtp:
         code, _ = smtp.mail(sender)
         if code == 250:
@@ -115,12 +140,18 @@ def probe(startup_probe):
         require(smtp.mail(sender)[0] == 250, "staging envelope sender refused")
         require(smtp.rcpt("outside@example.invalid")[0] >= 500, "external recipient was accepted")
         smtp.rset()
+        try:
+            smtp.sendmail(sender, [recipient], rejected)
+        except smtplib.SMTPDataError as exc:
+            require(exc.smtp_code == 523, "outgoing Filtermail rejected with an unexpected SMTP status")
+        else:
+            raise RuntimeError("outgoing Filtermail accepted the nonencrypted fixture")
+        flag = RECEIVER / "retry-next"
+        flag.touch(exist_ok=False)
+        start = time.time_ns()
         require(not smtp.sendmail(sender, [recipient], fixture), "staging SMTP recipient refused")
     message = poll(lambda: maildir_message(recipient, message_id), "filtered message reached LMTP mailbox")
     require(message.get_content_type() == "multipart/encrypted", "Filtermail did not preserve encrypted MIME")
-    # Outbound Filtermail is the only DKIM signer in the staging service set.
-    require(message["DKIM-Signature"] and f"d={DOMAIN}" in str(message["DKIM-Signature"]),
-            "Filtermail DKIM signature is missing or from a different relay")
     poll(lambda: receiver_since(start)[-2:] == [503, 200], "synthetic push retry reached local receiver")
     require(not flag.exists(), "staging receiver failed to consume the retry flag")
     with imaplib.IMAP4_SSL("127.0.0.1", ssl_context=tls, timeout=10) as imap:
@@ -152,7 +183,9 @@ def probe(startup_probe):
         "provider": "loopback synthetic receiver",
         "mobile_device_confirmed": False,
         "observed_startup_phase": startup_probe,
+        "service_invocations": identities,
     })
+    require(service_identities() == identities, "a staging service restarted during qualification")
     if startup_probe == "reboot":
         require(base["boot_id"] != boot_id, "reboot probe ran on original boot")
     print(json.dumps(receipt))

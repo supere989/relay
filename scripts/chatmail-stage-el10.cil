@@ -1,0 +1,23 @@
+; Dovecot 2.4 config handoff maps its own private temporary file. Fedora's
+; later Dovecot policy includes this permission. Alma 10.3 needed this rule
+; when starting the confined private runtime.
+(allow dovecot_t dovecot_tmp_t (file (map)))
+; The stats and login services map a configuration file from Dovecot's own
+; runtime directory.
+(allow dovecot_t dovecot_var_run_t (file (map)))
+; The separately confined authentication worker consumes the same config.
+(allow dovecot_auth_t dovecot_var_run_t (file (map)))
+; Lua verifies provisioned password files in mailbox directories and uses a
+; dedicated local port for its restricted account creation service. Dovecot
+; auth can traverse spool paths and connect to only that additional port type.
+(allow dovecot_auth_t dovecot_spool_t (dir (search)))
+(type chatmail_auth_port_t)
+(typeattributeset port_type (chatmail_auth_port_t))
+(allow dovecot_auth_t chatmail_auth_port_t (tcp_socket (name_connect)))
+; Only the two explicitly labeled staging dict proxy listeners can accept
+; a Dovecot peer. No access is granted to generic unconfined service sockets.
+(type chatmail_stage_dict_socket_t)
+(allow unconfined_service_t self (process (setsockcreate)))
+(allow unconfined_service_t chatmail_stage_dict_socket_t
+  (unix_stream_socket (create bind listen accept getattr getopt setopt read write shutdown)))
+(allow dovecot_t chatmail_stage_dict_socket_t (unix_stream_socket (connectto)))

@@ -2,15 +2,20 @@
 
 import argparse
 from datetime import datetime, timezone
+from hashlib import file_digest
+import imaplib
 import json
 import os
 from pathlib import Path
 import pwd
 import grp
 import shutil
+import smtplib
+import ssl
 import subprocess
 import sys
 import tempfile
+import time
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(SOURCE / f"{name}/src") for name in ("chatmaild", "cmdeploy")]
@@ -20,8 +25,9 @@ from cmdeploy.el10_stage import (  # noqa: E402
     CONFIG_ROOT,
     DOMAIN,
     MAIL_ROOT,
+    OUTGOING,
     POSTFIX_ROOT,
-    PUSH,
+    REINJECT,
     SIZE_LIMIT,
     render_postfix,
     validate_localparts,
@@ -35,6 +41,7 @@ MAIL = Path(MAIL_ROOT)
 PERSIST = Path("/var/lib/chatmail-stage")
 UNITS = Path("/etc/systemd/system")
 KEY_RUN = Path("/run/chatmail-stage-keys")
+RPM_AUDIT = Path("/run/rpm-audit")
 CANDIDATE = "/opt/chatmail-dovecot/2.4.5"
 CA = ROOT / "ca.pem"
 CERT = ROOT / "tls.pem"
@@ -59,10 +66,32 @@ def output(*argv):
     return run(*argv, text=True, stdout=subprocess.PIPE).stdout.strip()
 
 
+def require_ready():
+    """Do actual TLS exchanges before a stage can report service readiness."""
+    tls = ssl.create_default_context(cafile=str(CA))
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    end = time.monotonic() + 25
+    while time.monotonic() < end:
+        try:
+            for unit in PRIVATE_UNITS:
+                run("systemctl", "is-active", "--quiet", unit)
+            with imaplib.IMAP4_SSL("127.0.0.1", ssl_context=tls, timeout=3) as imap:
+                status, values = imap.capability()
+                if status != "OK" or b"XDELTAPUSH" not in values[0].split():
+                    raise RuntimeError("missing XDELTAPUSH")
+            with smtplib.SMTP_SSL("127.0.0.1", 465, context=tls, timeout=3) as smtp:
+                status, _ = smtp.ehlo()
+                if status != 250 or not smtp.has_extn("auth"):
+                    raise RuntimeError("missing TLS submission authentication")
+            return
+        except (OSError, RuntimeError, subprocess.CalledProcessError,
+                imaplib.IMAP4.error, smtplib.SMTPException):
+            time.sleep(0.5)
+    raise RuntimeError("staging services failed verified IMAPS and SMTPS readiness")
+
+
 def digest(path):
     with path.open("rb") as handle:
-        from hashlib import file_digest
-
         return file_digest(handle, "sha256").hexdigest()
 
 
@@ -95,6 +124,16 @@ def guarded_host():
         raise SystemExit("staging installer requires AlmaLinux 10")
     if output("getenforce") != "Enforcing" or not Path("/run/systemd/system").is_dir():
         raise SystemExit("staging installer requires enforcing SELinux and systemd")
+
+
+def configure_rpm_audit():
+    vendor = output("rpm", "-q", "--qf", "%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}", "dovecot")
+    if vendor != "1:2.3.21-22.el10_3.x86_64":
+        raise SystemExit("staging requires the reviewed matching AlmaLinux Dovecot package")
+    directory(RPM_AUDIT, mode=0o700)
+    run("semanage", "fcontext", "-a", "-t", "rpm_var_lib_t", "/run/rpm-audit(/.*)?")
+    run("restorecon", "-RF", str(RPM_AUDIT))
+    os.environ["TMPDIR"] = str(RPM_AUDIT)
 
 
 def guard_fresh_host():
@@ -228,9 +267,12 @@ def units():
         "UMask=0077\nRuntimeDirectory=chatmail-stage-keys\n"
         f"LoadCredentialEncrypted=tls.pem:{CONFIG_ROOT}/tls.cred\n"
         f"LoadCredentialEncrypted=opendkim.private:{CONFIG_ROOT}/dkim.cred\n"
+        "ExecStartPre=/usr/bin/install -d -m 0700 /run/rpm-audit\n"
+        "ExecStartPre=/usr/sbin/restorecon -RF /run/rpm-audit\n"
     )
     ini = CONFIG_ROOT + "/chatmail.ini"
     package_env = "Environment=PYTHONPATH=/etc/chatmail-stage/source\n"
+    labeling = "ExecStartPre=+/usr/sbin/restorecon -RF /run/"
     return dict(
         zip(PRIVATE_UNITS, (
             service("Staging TLS and DKIM runtime keys", f"{PYTHON} {script} keys",
@@ -239,15 +281,19 @@ def units():
                     options=common + "StateDirectory=chatmail-stage/receiver\n"),
             service("Staging Chatmail metadata", f"{PYTHON} {script} metadata",
                     after="chatmail-stage-push.service", options=common + package_env
-                    + "RuntimeDirectory=chatmail-stage-metadata\n"),
+                    + "RuntimeDirectory=chatmail-stage-metadata\n"
+                    + labeling + "chatmail-stage-metadata\n"),
             service("Staging Chatmail last login", f"{PYTHON} {script} lastlogin",
-                    options=common + package_env + "RuntimeDirectory=chatmail-stage-lastlogin\n"),
+                    options=common + package_env + "RuntimeDirectory=chatmail-stage-lastlogin\n"
+                    + labeling + "chatmail-stage-lastlogin\n"),
             service("Staging Chatmail account policy", f"{PYTHON} {script} auth",
                     options=common + package_env),
             service("Staging private Dovecot", f"{CANDIDATE}/sbin/dovecot -F -c {CONFIG_ROOT}/dovecot.conf",
                     after="chatmail-stage-keys.service chatmail-stage-metadata.service "
                     "chatmail-stage-lastlogin.service chatmail-stage-doveauth.service",
-                    options="Restart=on-failure\n"),
+                    options="Restart=on-failure\nLimitNOFILE=30000\n"
+                    "RuntimeDirectory=chatmail-stage-dovecot\n"
+                    + labeling + "chatmail-stage-dovecot\n"),
             service("Staging outbound Filtermail", f"{CONFIG_ROOT}/filtermail {ini} outgoing",
                     after="chatmail-stage-keys.service", options=common + "Environment=RUST_LOG=info\n"),
             service("Staging Postfix submission", f"/usr/sbin/postfix -c {POSTFIX_ROOT} start-fg",
@@ -266,20 +312,23 @@ def relabel():
         rf"{CONFIG_ROOT}/filtermail": "bin_t",
         rf"{POSTFIX_ROOT}(/.*)?": "postfix_etc_t",
         rf"{MAIL_ROOT}(/.*)?": "dovecot_spool_t",
+        rf"{MAIL_ROOT}/[^/]+@dc-stage\.ansrlabs\.org/password": "dovecot_etc_t",
         "/var/lib/chatmail-stage-dovecot(/.*)?": "dovecot_var_lib_t",
         "/run/chatmail-stage-dovecot(/.*)?": "dovecot_var_run_t",
         "/run/chatmail-stage-metadata(/.*)?": "dovecot_var_run_t",
         "/run/chatmail-stage-lastlogin(/.*)?": "dovecot_var_run_t",
         "/run/chatmail-stage-keys(/.*)?": "cert_t",
         r"/opt/chatmail-dovecot/2\.4\.5/sbin/dovecot": "dovecot_exec_t",
-        r"/opt/chatmail-dovecot/2\.4\.5/libexec(/.*)?": "dovecot_exec_t",
+        r"/opt/chatmail-dovecot/2\.4\.5/libexec(/.*)?": "bin_t",
+        r"/opt/chatmail-dovecot/2\.4\.5/libexec/dovecot/auth": "dovecot_auth_exec_t",
+        r"/opt/chatmail-dovecot/2\.4\.5/libexec/dovecot/dovecot-lda": "dovecot_deliver_exec_t",
         "/etc/dkimkeys(/.*)?": "cert_t",
     }
     for pattern, label in labels.items():
         run("semanage", "fcontext", "-a", "-t", label, pattern)
     run("restorecon", "-RF", CONFIG_ROOT, POSTFIX_ROOT, MAIL_ROOT, CANDIDATE, "/etc/dkimkeys")
     # The two unprivileged loopback SMTP services need SMTP port labeling.
-    for port in (10025, 10080):
+    for port in (REINJECT, OUTGOING):
         run("semanage", "port", "-a", "-t", "smtp_port_t", "-p", "tcp", str(port))
 
 
@@ -295,6 +344,7 @@ def install(args):
     if Path(rpm_name).name != rpm_name or not rpm_name.endswith(".rpm"):
         raise SystemExit("invalid runtime RPM manifest filename")
     rpm = args.artifacts / "rpms" / rpm_name
+    configure_rpm_audit()
     rpm_sha = trusted_package(args, manifest, rpm)
     revision = output("git", "-C", str(SOURCE), "rev-parse", "HEAD")
     if not args.allow_dirty and output("git", "-C", str(SOURCE), "status", "--porcelain"):
@@ -329,13 +379,19 @@ def install(args):
     write("/etc/chatmail-nocreate", "Stage enrolls provisioned accounts only.\n")
     write(ROOT / "accounts.json", json.dumps(sorted(p.name.split("@")[0] for p in MAIL.iterdir())))
     create_crypto_credentials()
+    postfix_cert = POSTFIX / "tls.pem"
+    shutil.copyfile(CERT, postfix_cert)
     (Path("/etc/dkimkeys") / "opendkim.private").symlink_to(KEY_RUN / "opendkim.private")
     shutil.copyfile(args.filtermail, ROOT / "filtermail")
     (ROOT / "filtermail").chmod(0o755)
     shutil.copyfile(SOURCE / "scripts/stage-el10-services.py", ROOT / "stage-el10-services.py")
     shutil.copytree(SOURCE / "chatmaild/src/chatmaild", ROOT / "source/chatmaild")
     shutil.copytree(SOURCE / "cmdeploy/src/cmdeploy", ROOT / "source/cmdeploy")
-    postfix_payload = render_postfix(json.loads((ROOT / "accounts.json").read_text()), str(CERT), str(KEY_RUN / "postfix.pem"))
+    postfix_payload = render_postfix(
+        json.loads((ROOT / "accounts.json").read_text()),
+        str(postfix_cert),
+        str(KEY_RUN / "postfix.pem"),
+    )
     for name, content in postfix_payload.items():
         write(POSTFIX / name, content)
     shutil.copyfile(
@@ -374,7 +430,11 @@ def install(args):
     )
     directory(Path("/var/lib/chatmail-stage-dovecot"))
     relabel()
-    run("restorecon", "-RF", "/var/lib/chatmail-stage-dovecot")
+    module = ROOT / "chatmail_stage_el10.cil"
+    shutil.copyfile(SOURCE / "scripts/chatmail-stage-el10.cil", module)
+    run("semodule", "-i", str(module))
+    run("semanage", "port", "-a", "-t", "chatmail_auth_port_t", "-p", "tcp", "10084")
+    run("restorecon", "-RF", "/var/lib/chatmail-stage-dovecot", "/var/lib/postfix", "/var/spool/postfix")
     for name, content in units().items():
         write(UNITS / name, content)
     run("restorecon", "-RF", *(str(UNITS / name) for name in PRIVATE_UNITS))
@@ -383,6 +443,7 @@ def install(args):
     run(f"{CANDIDATE}/bin/doveconf", "-c", str(ROOT / "dovecot.conf"), "-n", stdout=subprocess.DEVNULL)
     run("postfix", "-c", str(POSTFIX), "check")
     run("systemctl", "enable", "--now", *PRIVATE_UNITS)
+    require_ready()
     base = {
         "schema_version": 1,
         "profile": "upstream-2.4.5-alma10-x86_64",
