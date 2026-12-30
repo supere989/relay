@@ -1105,13 +1105,26 @@ def test_worker_retries_bounded_and_revoke_pauses(tmp_path, store):
     assert store.metrics()["events_reconnect"] >= 1
 
 
-def test_metrics_reuse_fsreport_surface(tmp_path, store):
-    from chatmaild.fsreport import Report
+def test_metrics_reuse_expiry_surface(tmp_path, store):
+    from chatmaild.expire import Expiry
 
     store.event("worker_lock_stall", amount=3)
-    report = Report(0, 0, None, archive_metrics=store.metrics())
+    report = Expiry(config=None, dry=True, now=0, verbose=False)
     path = tmp_path / "metrics.prom"
-    report.dump_textfile(path)
+    report.write_prom(path, archive_metrics=store.metrics())
     text = path.read_text()
     assert "chatmail_archive_events_worker_lock_stall 3" in text
     assert "@" not in text and "credential" not in text
+
+
+def test_metrics_collection_failure_is_visible_without_creating_database(
+    tmp_path, capsys
+):
+    from chatmaild.expire import read_archive_metrics
+
+    missing = tmp_path / "private-archive.sqlite"
+    assert read_archive_metrics(None, missing) == {"metrics_available": 0}
+    assert not missing.exists()
+    error = capsys.readouterr().err
+    assert "archive metrics unavailable" in error
+    assert str(missing) not in error

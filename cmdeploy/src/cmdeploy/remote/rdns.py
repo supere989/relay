@@ -26,6 +26,7 @@ def perform_initial_checks(mail_domain, pre_command=""):
     WWW = query_dns("CNAME", f"www.{mail_domain}")
 
     res = dict(mail_domain=mail_domain, A=A, AAAA=AAAA, MTA_STS=MTA_STS, WWW=WWW)
+    res["ADSP"] = query_dns("TXT", f"_adsp._domainkey.{mail_domain}")
     res["acme_account_url"] = shell(
         pre_command + "acmetool account-url", fail_ok=True, print=log_progress
     )
@@ -103,6 +104,9 @@ def check_zonefile(zonefile, verbose=True):
         zf_domain = zf_domain.rstrip(".")
         zf_value = zf_value.strip()
         query_value = query_dns(zf_typ, zf_domain)
+        if zf_typ == "SRV" and zf_value.startswith("0 1 "):
+            # Some DNS providers only support weight 0.
+            query_value = re.sub(r"^0 0 ", "0 1 ", query_value)
         if zf_value != query_value:
             assert zf_typ in ("A", "AAAA", "CNAME", "CAA", "SRV", "MX", "TXT"), zf_line
             if required:

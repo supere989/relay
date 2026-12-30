@@ -1,6 +1,6 @@
 """Explicit real SDK/local-mail acceptance, executed by the isolated test runner.
 
-Requires /tmp tmpfs, Dovecot, aiosmtpd and the digest-pinned 2.69.0 server.
+Requires /tmp tmpfs, Dovecot, aiosmtpd and the digest-pinned RPC server.
 Profiles here are explicitly synthetic tmpfs, not a substitute for the separate
 actual gocryptfs helper/underlay acceptance. No real accounts or Google calls.
 Only public app/context assets may be exported for the browser test bridge.
@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from chatmaild.backup.manager import IssuanceWorker, Manager
-from chatmaild.backup.manager_profile import Profile, StateGuard
+from chatmaild.backup.manager_profile import VERSION, Profile, StateGuard
 from chatmaild.backup.manager_protocol import (
     b64encode,
     validate_command,
@@ -370,11 +370,14 @@ class Acceptance:
         invitation = self.bot.call("invite", self.bot_account)
         self.mark("securejoin")
         peer_chat = self.peer.rpc.secure_join(self.peer_account, invitation)
+        encrypted_before_issue = None
 
         def securejoin():
+            nonlocal encrypted_before_issue
             events = self.bot.call("events", self.bot_account)
             for event in events:
                 if "contact" in event:
+                    encrypted_before_issue = self.mail.delivery.counts()["peer"]
                     self.manager.db.securejoin(
                         self.profiles[0].check(),
                         self.bot_account,
@@ -404,13 +407,17 @@ class Acceptance:
                 message = self.peer.rpc.get_message(self.peer_account, message_id)
                 if message.get("viewType") == "Webxdc":
                     if (
-                        message.get("showPadlock") is not True
-                        or message.get("isForwarded") is not False
+                        message.get("isForwarded") is not False
+                        or message.get("downloadState") != "Done"
                     ):
-                        raise RuntimeError("peer_app_not_protected")
+                        raise RuntimeError("peer_app_context_invalid")
                     return message_id
 
         self.peer_message = wait(incoming_app, "issued_app_delivery_timeout")
+        wait(
+            lambda: self.mail.delivery.counts()["peer"] > encrypted_before_issue,
+            "encrypted_app_delivery_missing",
+        )
         self.peer_chat = peer_chat
         self.mark("duplicate_securejoin_no_second_app")
         self.manager.db.securejoin(
@@ -553,8 +560,8 @@ class Acceptance:
                 "encrypted_response_missing",
             )
         message = self.peer.rpc.get_message(self.peer_account, self.peer_message)
-        if message.get("showPadlock") is not True:
-            raise RuntimeError("decrypted_protected_app_missing")
+        if message.get("viewType") != "Webxdc" or message.get("downloadState") != "Done":
+            raise RuntimeError("decrypted_app_missing")
         return result
 
     def http(self, method, path, fields=None, *, cookie=True):
@@ -982,7 +989,7 @@ def main(argv=None):
                         "state": "passed",
                         "probe": "configured_io_restart_only",
                         "profiles": 2,
-                        "official_sdk": "2.69.0",
+                        "official_sdk": VERSION,
                         "checks": acceptance.checks,
                     }
                 )
@@ -1040,7 +1047,7 @@ def main(argv=None):
         print(
             json.dumps(
                 {
-                    "official_sdk": "2.69.0",
+                    "official_sdk": VERSION,
                     "profiles": 2,
                     "securejoin": True,
                     "registered_webxdc": True,

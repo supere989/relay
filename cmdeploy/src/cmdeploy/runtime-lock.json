@@ -3,8 +3,9 @@
   "policy": {"maximum_evidence_age_days": 7},
   "relay_source": {
     "upstream": "https://github.com/chatmail/relay",
-    "release": "1.13.0",
-    "oid": "4ffb501c5e15e4c2d9a801f4baff1d214ce1fbed",
+    "release": "1.14.0",
+    "oid": "e53a1b0af24efc227c7c9eccf9fd34c148713141",
+    "integration_upstream_main_oid": "51f049c9e077d3ab45f9675ecedbeaa1c5b9b872",
     "preserved_el10_branch_oid": "f6e7d162f9697733d23a941200de00b9ee6df18b"
   },
   "profiles": {
@@ -12,8 +13,19 @@
       "id": "upstream-2.4.5-alma10-x86_64",
       "runtime_kind": "bundled-upstream",
       "os": "almalinux", "os_major": "10", "architecture": "x86_64",
-      "relay_oid": "4ffb501c5e15e4c2d9a801f4baff1d214ce1fbed",
-      "chatmaild_version": "0.3", "config_auth_contract": "relay113-lua-http-auth",
+      "relay_oid": "51f049c9e077d3ab45f9675ecedbeaa1c5b9b872",
+      "relay_release": "1.14.0",
+      "relay_profile_sources": {
+        "cmdeploy/src/cmdeploy/runtime24.py": "2f839b64007850fbc9b2050c1583ff5ac3ee4df2c16070991bc6a58427f544c0",
+        "cmdeploy/src/cmdeploy/dovecot/dovecot24.conf.j2": "00104b2149e66711851f999c875c8e873203daf7627db375c18400f8683fc0ea",
+        "cmdeploy/src/cmdeploy/dovecot/auth24.lua.j2": "8f02808b94bd363cf15e508742ecb4bd3edf8fc68baa6bc8616ba5b6fb5b683e",
+        "cmdeploy/src/cmdeploy/dovecot/push_notification.lua": "fc8ba06f7ebd5e212663af7a57b5bab76c9aea1abb863a4e52cad4c081d71f40",
+        "chatmaild/src/chatmaild/doveauth.py": "9e54e68eef317f48ee6609bc23213941274a78809e86c1b5974c311d08a53f3a",
+        "chatmaild/src/chatmaild/metadata.py": "493d0d2465e1ad8fb23c7168efc9b2ea6914d7ba2c8df9ddc2363c594d72e24a",
+        "chatmaild/src/chatmaild/notifier.py": "4e4314a27d05a977e8aa33a432c57b37b892a574ae0f61c0ad54ba9a350f17ac",
+        "chatmaild/src/chatmaild/lastlogin.py": "b9c57a45170b5dd3fc67926be41b0f41cf5f293bd7ea712fecb5196b568a563d"
+      },
+      "chatmaild_version": "0.3", "config_auth_contract": "relay114-lua-http-auth",
       "runtime": {
         "version": "2.4.5", "prefix": "/opt/chatmail-dovecot/2.4.5",
         "config_version": "2.4.5", "storage_version": "2.4.5",
@@ -23,10 +35,10 @@
         },
         "source_signer": "EF0882079FD4ED32BF8B23B2A1B09EF84EDC5219"
       },
-      "source_dispositions_sha256": "565cb1a2a6dbe399f73018ef82223625e91dcf69da995c842a861819798fe40c",
+      "source_dispositions_sha256": "6367c4d62def160792828e9b6d11d8b9b63a24c73b1e3eb4ef87e7e81b241bd2",
       "required_modules": ["libauthdb_lua.so", "lib01_mail_lua_plugin.so", "lib20_push_notification_plugin.so", "lib22_push_notification_lua_plugin.so", "lib90_sieve_plugin.so"],
       "promotion": {"approved": false},
-      "unresolved": ["full EL10 deployment package/service/SELinux acceptance is separate from the isolated native runtime", "production storage transition and post-write rollback require operator review", "legacy updater must be migrated before production publication"]
+      "unresolved": ["full EL10 deployment package/service/SELinux acceptance is separate from the isolated native runtime", "external mobile push receipt and full filtermail/SMTP integration require staging", "production storage transition and post-write rollback require operator review", "legacy updater must be migrated before production publication"]
     },
     "alma10-chatmail02-security-candidate": {
       "id": "alma10-chatmail02-security-candidate",
@@ -35,25 +47,26 @@
       "chatmaild_version": "0.2",
       "config_auth_contract": "chatmail02-dict-auth",
       "core": {
-        "nevra": "dovecot-1:2.3.21-19.el10_2.8.x86_64",
-        "sha256": "a0da375d5feaa8e62fd5caa6c49ff31d8a9ec152014af79e0412913d678dc211",
-        "srpm_sha256": "3a616ca16555b1de687a4d6bde5a17ac108c7fd09504a44a749bb2d7580d7de6",
+        "nevra": "dovecot-1:2.3.21-22.el10_3.x86_64",
+        "sha256": "311abfd42b6446deb5b6e5b1cf02cae8d423d6448e1e2f2dfc946f2cb5056e99",
+        "srpm_sha256": "480003a839f821e2da02af8225f2c61b1603eb33bc731be2c864f94d78c1e8d0",
         "signer": "AlmaLinux-10:c2a1e572", "signature_verified": true
       },
       "pigeonhole": {
-        "nevra": "dovecot-pigeonhole-1:2.3.21-19.el10_2.8.x86_64",
-        "sha256": "ad5c2245da1c84fef4a623d2a646adae50ab0bac6fe7e3849993cfa2d5ba67a4"
+        "nevra": "dovecot-pigeonhole-1:2.3.21-22.el10_3.x86_64",
+        "sha256": "e469a70a5fabf963a826695de2a380c002fc7a40477e6aadae96b3b9af43bfd0"
       },
       "addon": {
         "repository": "https://github.com/supere989/dovecot-el10-plugins",
-        "repository_oid": null, "build_manifest_sha256": null,
-        "core_nevra": "dovecot-1:2.3.21-19.el10_2.8.x86_64",
-        "core_nvr": "dovecot-2.3.21-19.el10_2.8",
-        "qualified_modules": []
+        "repository_oid": "e78e55c98b196cbe2133fab7dd5225b4e9c56e43",
+        "build_manifest_sha256": "57095374bb44bb3c02268f78794b836764469a73956970fc72519c2d94e82580",
+        "core_nevra": "dovecot-1:2.3.21-22.el10_3.x86_64",
+        "core_nvr": "dovecot-2.3.21-22.el10_3",
+        "qualified_modules": ["mail_lua", "notify", "push_notification", "push_notification_lua"]
       },
       "required_modules": ["mail_lua", "notify", "push_notification", "push_notification_lua"],
       "promotion": {"approved": false},
-      "unresolved": ["candidate build/runtime evidence not promoted", "exact prior-state restoration not rehearsed", "legacy overwrite-based package and timer require migration"]
+      "unresolved": ["exact Alma 22 advisory evidence requires separate qualification", "addon signing and external push verification are outstanding", "exact prior-state restoration not rehearsed", "legacy overwrite-based package and timer require migration"]
     },
     "alma10-relay113-candidate": {
       "id": "alma10-relay113-candidate",

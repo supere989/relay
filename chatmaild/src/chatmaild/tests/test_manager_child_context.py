@@ -39,7 +39,6 @@ def context(tmp_path):
                 "isContactRequest": False,
                 "isSelfTalk": False,
                 "isDeviceChat": False,
-                "isEncrypted": True,
                 "canSend": True,
                 "contactIds": [10],
                 "mailingListAddress": None,
@@ -49,8 +48,6 @@ def context(tmp_path):
             return {
                 "id": 10,
                 "isBlocked": False,
-                "isKeyContact": True,
-                "e2eeAvail": True,
             }
 
         def get_message(self, _account, _message):
@@ -60,7 +57,8 @@ def context(tmp_path):
                 "fromId": 1,
                 "viewType": "Webxdc",
                 "isForwarded": False,
-                "showPadlock": True,
+                "isEdited": False,
+                "downloadState": "Done",
                 "originalMsgId": None,
                 "savedMessageId": None,
                 "error": None,

@@ -1,8 +1,10 @@
 Runtime security maintenance
 ============================
 
-This downstream work starts from upstream relay 1.13.0, commit
-``4ffb501c5e15e4c2d9a801f4baff1d214ce1fbed``. The existing EL10 branch
+This downstream work integrates upstream Relay 1.14.0 and subsequent patches
+through main commit ``51f049c9e077d3ab45f9675ecedbeaa1c5b9b872`` as checked
+on December 30, 2026. Its Dovecot 2.4 configuration carries the deployed Lua
+notification hook and upstream disabled-username checks. The existing EL10 branch
 ``f6e7d162f9697733d23a941200de00b9ee6df18b`` is preserved. Its platform intent
 is carried explicitly; its unverified stock ``dovecot-lua`` dependency, old
 plugin release and catch-all DNF fallback are not reused.
@@ -46,7 +48,7 @@ distribution instrumentation is not applicable.
 Candidate boundaries
 --------------------
 
-The live runtime uses chatmaild 0.2 dictionary authentication. Relay 1.13.0 uses
+The live runtime uses chatmaild 0.2 dictionary authentication. Relay 1.14.0 uses
 chatmaild 0.3 with Lua/HTTP authentication. A passing legacy notification test
 does not qualify the newer authentication/provisioning contract. Both profiles
 are distinct, and full EL10 deployment refuses before any pyinfra mutation
@@ -85,9 +87,10 @@ verifies the pinned primary signer, builds a coherent core/Pigeonhole/Lua pair,
 and runs native plus real IMAP/LMTP/Lua HTTP authentication, metadata/notifier and
 storage-transition tests. The source profile can advance independently of the
 reviewed configuration/storage policy; an unsupported branch or changed key
-requires review. Its exact ``relay_oid`` or ``CHATMAIL_RUNTIME_RELAY_OID`` must
-refer to the reviewed published relay integration source. An absent OID is
-unknown, not a branch fallback or successful integration test.
+requires review. Isolated evidence records the exact upstream ``relay_oid``
+with the pinned hashes of the downstream integration sources. The production
+artifact needs separate linkage to the reviewed combined tree. The receipt
+checker rejects missing revisions and source hashes.
 
 The ``upstream-2.4.5-alma10-x86_64`` lock profile consumes the frozen 43-CVE source
 disposition file from the native repository. Audit options ``--build-manifest``,
@@ -95,6 +98,17 @@ disposition file from the native repository. Audit options ``--build-manifest``,
 receipt linkage. Source dispositions alone cannot qualify an artifact. A
 security-qualified local candidate may remain unsigned, unpromoted and blocked
 for full EL10 deployment; those are separate, visible outcomes.
+
+The optional ``scripts/runtime24-rollback-rehearsal.py`` extends the pinned
+native lab in its disconnected EL10 container. It accepts one message with
+LMTP and another with IMAP on 2.4, replays both through legacy 2.3 IMAP into a
+separate pre-write recovery copy, then restarts 2.3 to verify the complete
+INBOX. It requires identical UIDVALIDITY, retained UIDs, dates, flags and
+payloads. Candidate data is checked after replay. A changed baseline, deleted
+message, UID gap or changed persistent flag fails before append. When replay
+fails after an append, repeat on a fresh recovery copy. The fixture uses one
+preexisting INBOX and contiguous appends. The audit exposes this synthetic
+result separately and retains the production rollback hold.
 
 CI publishes artifacts and status only. It creates no production-consumable
 release, performs no remote activation and sends no messages. This matters

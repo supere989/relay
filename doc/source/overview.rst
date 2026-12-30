@@ -45,15 +45,13 @@ The deployed system components of a chatmail relay are:
 -  `filtermail <https://github.com/chatmail/filtermail>`_
    prevents unencrypted email from leaving or entering the chatmail
    service and is integrated into Postfix’s outbound and inbound mail
-   pipelines.
+   pipelines. Additionally, performs DKIM signing and verification,
+   mail delivery through HTTP and SMTP, and receives messages over HTTP.
 
 -  Nginx_ shows the web page with privacy policy and additional information
 
 -  `acmetool <https://hlandau.github.io/acmetool/>`_ manages TLS
    certificates for Dovecot, Postfix, and Nginx
-
--  `OpenDKIM <http://www.opendkim.org/>`_ for signing messages with
-   DKIM and rejecting inbound messages without DKIM
 
 -  `mtail <https://google.github.io/mtail/>`_ for collecting anonymized
    metrics in case you have monitoring
@@ -97,7 +95,7 @@ short overview of ``chatmaild`` services:
    to store user-specific relay-side config. On new messages, it
    :repofile:`passes the user’s push notification token <chatmaild/src/chatmaild/notifier.py>`
    to
-   `notifications.delta.chat <https://delta.chat/en/help#instant-delivery>`_
+   `notifications.delta.chat <https://delta.chat/help#instant-delivery>`_
    so the push notifications on the user’s phone can be triggered by
    Apple/Google/Huawei.
 
@@ -143,7 +141,6 @@ Chatmail relay dependency diagram
         /var/lib/acme`")] --> nginx-internal;
         systemd-timer --- acmetool;
         systemd-timer --- chatmail-expire-daily;
-        systemd-timer --- chatmail-fsreport-daily;
         acmetool --> certs[("`TLS certs
         /var/lib/acme`")];
         nginx-external --- |993|dovecot;
@@ -155,7 +152,6 @@ Chatmail relay dependency diagram
         postfix --- |10083|filtermail-transport;
         filtermail-outgoing --- |10025 reinject|postfix;
         filtermail-incoming --- |10026 reinject|postfix;
-        postfix --- |milter opendkim.sock|OpenDKIM
         dovecot --- |10084 create|doveauth;
         dovecot --- |message delivery|maildir["maildir
         /home/vmail/.../user"];
@@ -221,7 +217,6 @@ Chatmail relay dependency diagram
         manager-verifier --> manager-ui;
         manager-facade --> archive-audit;
         chatmail-expire-daily --- maildir;
-        chatmail-fsreport-daily --- maildir;
         chatmail-metadata --- iroh-relay;
         chatmail-metadata --- |encrypted device token| notifications.delta.chat;
         certs-nginx --> postfix;
@@ -234,7 +229,6 @@ Chatmail relay dependency diagram
         style nginx-right fill:#f66;
         style postfix fill:#f66;
         style dovecot fill:#f66;
-        style OpenDKIM fill:#f66;
         style notification-proxy fill:#f66;
 
 Accepting and delivering mail
@@ -263,8 +257,6 @@ Accepting and delivering mail
             smtpd-submission --SMTP inet:10080--> filtermail-outgoing
             smtpd-smtps --SMTP inet:10080--> filtermail-outgoing
             filtermail-outgoing --SMTP inet:10025--> smtpd-reinject-outgoing
-            open-dkim["OpenDKIM (signing only)"] <--milter unix:opendkim/opendkim.sock--> smtpd-reinject-outgoing
-            bounce <--milter unix:opendkim/opendkim.sock--> open-dkim
             bounce --> qmgr
             nginx
             smtpd-smtp -.SMTP inet:10081.-> filtermail-incoming
@@ -349,14 +341,13 @@ Dovecot_ listens on ports
 
 Nginx_ listens on port
 
+- 80 (HTTP), which passes certificate challenges on to
+  `acmetool <https://hlandau.github.io/acmetool/>`_ and redirects everything else to HTTPS,
+
 - 8443 (HTTPS-ALT) and
 
 - 443 (HTTPS) which multiplexes HTTPS, IMAP and SMTP using ALPN
   to redirect connections to ports 8443, 465 or 993.
-
-`acmetool <https://hlandau.github.io/acmetool/>`_ listens on port:
-
-- 80 (HTTP).
 
 `chatmail-turn <https://github.com/chatmail/chatmail-turn>`_ listens on port
 
@@ -377,12 +368,10 @@ Chatmail relays enforce :rfc:`DKIM <6376>` to authenticate incoming emails
 Incoming emails must have a valid DKIM signature with
 Signing Domain Identifier (SDID, ``d=`` parameter in the DKIM-Signature
 header) equal to the ``From:`` header domain. This property is checked
-by OpenDKIM screen policy script before validating the signatures. This
+by filtermail when it verifies the signatures. This
 corresponds to strict :rfc:`DMARC <7489>` alignment (``adkim=s``).
 If there is no valid DKIM signature on the incoming email, the
 sender receives a “5.7.1 No valid DKIM signature found” error.
-After validating the DKIM signature,
-the `final.lua` script strips all ``OpenDKIM:`` headers to reduce message size on disc.
 
 Note that chatmail relays
 

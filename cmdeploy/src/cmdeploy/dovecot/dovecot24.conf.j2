@@ -30,6 +30,9 @@ mail_server_comment = Chatmail server
 
 passdb passwd-file {
   passwd_file_path = {{ runtime.standard_users }}
+{% if config.disabled_usernames %}
+  username_filter = * {% for name in config.disabled_usernames %}!{{ name }}@{{ config.mail_domain }}{% if not loop.last %} {% endif %}{% endfor %}
+{% endif %}
 }
 passdb lua {
   lua_file = {{ runtime.config_dir }}/auth.lua

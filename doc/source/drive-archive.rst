@@ -422,9 +422,9 @@ Integrity and analysis surface
         descriptorPrivateQuarantine --> completionWrittenLast
 
 Observe: existing logging records opaque reason codes, and
-``chatmail-fsreport --archive-database PATH --textfile DIRECTORY`` adds aggregate
-job, byte, message, retry, stall, failure and last-verification metrics to the
-existing Prometheus file. No subject/mailbox/token labels are exposed.
+``chatmail-expire --archive-database PATH`` adds aggregate job, byte, message,
+retry, stall, failure and last-verification metrics to the Prometheus file set
+by ``CHATMAIL_EXPIRE_PROMPATH``. No subject, mailbox or token labels are exposed.
 Recovery uses this same ledger/metrics surface for request, denial,
 authorization, response completion/abort, key/receipt counts, duration and
 operation-lock stalls. Offline completion summarizes only supplied run/message

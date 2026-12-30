@@ -20,8 +20,8 @@
   "manager": {
     "profile": "/var/lib/chatmail-archive-state/bot",
     "account_id": 0,
-    "rpc_server": "/usr/local/libexec/deltachat-rpc-server-2.69.0",
-    "rpc_sha256": "db1a2c08375c9c2e73c8d6009cc99094e642722a41d06370cdb4dc680247eaa0",
+    "rpc_server": "/usr/local/libexec/deltachat-rpc-server-2.73.0",
+    "rpc_sha256": "f231da493dc6aa26291042d562b16db3ad0a01d4c1aa905b7e27cb3e123f85f6",
     "signing_ref": "REPLACE_WITH_WALLET_REFERENCE",
     "mailbox_ref": "REPLACE_WITH_WALLET_REFERENCE",
     "attestation_socket": "/run/chatmail-archive-manager/context.sock",

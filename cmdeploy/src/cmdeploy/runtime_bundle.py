@@ -69,6 +69,15 @@ def verify(profile, manifest_path, rpm_path, regression_path=None):
     }
     if regression_path:
         regression = json.loads(Path(regression_path).read_text())
+        sources = profile.get("relay_profile_sources")
+        if (
+            not re.fullmatch(r"[0-9a-f]{40}", profile.get("relay_oid", ""))
+            or regression.get("relay_oid") != profile["relay_oid"]
+            or not isinstance(sources, dict)
+            or not sources
+            or regression.get("relay_profile_sources") != sources
+        ):
+            raise ValueError("runtime regression relay or integration sources differ from the pinned profile")
         if (
             regression.get("build_manifest_sha256") != result["manifest_sha256"]
             or regression.get("profile") != profile["id"]
@@ -86,9 +95,37 @@ def verify(profile, manifest_path, rpm_path, regression_path=None):
             )
         result.update(
             runtime_qualified=True,
+            relay_oid=profile["relay_oid"],
             regression_sha256=sha(regression_path),
             contracts=regression["contracts"],
         )
+        reconciliation = regression.get("storage_transition", {}).get("postwrite_reconciliation")
+        if reconciliation is not None:
+            if (
+                not isinstance(reconciliation, dict)
+                or regression.get("production_ready") is not False
+                or reconciliation.get("scope") != "one preexisting INBOX, contiguous append only"
+                or type(reconciliation.get("legacy_baseline_messages")) is not int
+                or reconciliation["legacy_baseline_messages"] < 1
+                or type(reconciliation.get("accepted_after_cutover")) is not int
+                or reconciliation["accepted_after_cutover"] < 2
+                or type(reconciliation.get("reconciled_messages")) is not int
+                or reconciliation["reconciled_messages"] != reconciliation["accepted_after_cutover"]
+                or any(
+                    reconciliation.get(key) is not True
+                    for key in (
+                        "uidvalidity_uid_flags_date_and_payload_preserved",
+                        "legacy_restart_readback_passed",
+                        "candidate_maildir_unchanged",
+                    )
+                )
+                or any(
+                    not re.fullmatch(r"[0-9a-f]{64}", str(regression.get(key, "")))
+                    for key in ("rollback_extension_sha256", "rollback_helper_sha256", "augmented_harness_sha256")
+                )
+            ):
+                raise ValueError("synthetic rollback reconciliation evidence is incomplete")
+            result["synthetic_postwrite_reconciliation"] = reconciliation
     return result
 
 

@@ -84,6 +84,21 @@ def test_latest_relay_cannot_use_legacy_dict_auth_profile():
         )
 
 
+def test_alma_security_candidate_does_not_inherit_older_binary_evidence():
+    lock = load_lock()
+    profile_id = "alma10-chatmail02-security-candidate"
+    profile = lock["profiles"][profile_id]
+    core_nevra = "dovecot-1:2.3.21-22.el10_3.x86_64"
+    assert profile["core"]["nevra"] == profile["addon"]["core_nevra"] == core_nevra
+    assert profile["pigeonhole"]["nevra"] == core_nevra.replace(
+        "dovecot-", "dovecot-pigeonhole-", 1
+    )
+    report = check(lock, profile_id, now=NOW)
+    assert report["security_counts"]["fixed"] == 0
+    assert report["security_counts"]["unknown"] > 0
+    assert not report["deployable"]
+
+
 def test_current_candidate_is_not_promoted():
     report = check(load_lock(), PROFILE, now=NOW)
     assert not report["deployable"]

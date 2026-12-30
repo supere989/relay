@@ -12,6 +12,7 @@ def config():
         mail_domain="synthetic.test",
         mailboxes_dir=Path("/mail/synthetic.test"),
         doveauth_http_port=10084,
+        disabled_usernames=["marketing", "webmaster"],
     )
 
 
@@ -29,6 +30,20 @@ def test_runtime_rejects_config_injection_before_render():
     unsafe.mail_domain = "synthetic.test\nssl = no"
     with pytest.raises(ValueError):
         render(unsafe)
+    unsafe = config()
+    unsafe.disabled_usernames = ["admin*"]
+    with pytest.raises(ValueError, match="invalid disabled username"):
+        render(unsafe)
+
+
+def test_disabled_names_skip_both_passdbs():
+    result = render(config())
+    assert (
+        "username_filter = * !marketing@synthetic.test !webmaster@synthetic.test"
+        in result["dovecot.conf"]
+    )
+    assert '["marketing"] = true' in result["auth.lua"]
+    assert '["webmaster"] = true' in result["auth.lua"]
 
 
 def test_storage_security_contract_cannot_be_downgraded_by_old_config_attribute():

@@ -73,12 +73,22 @@ class Broker:
         return bytes.fromhex(value["key"])
 
 
-def verified_identity(value, recipient):
+def _keygen_path(value):
+    try:
+        path = os.fspath(value)
+    except TypeError:
+        raise ArchiveError("age_keygen_path_invalid") from None
+    if type(path) is not str or not os.path.isabs(path) or "\0" in path:
+        raise ArchiveError("age_keygen_path_invalid")
+    return path
+
+
+def verified_identity(value, recipient, *, keygen="/usr/bin/age-keygen"):
     if type(value) is not dict or set(value) != {"identity"}:
         raise ArchiveError("recovery_key_type")
     try:
         identity = tool.normalize_identity(value["identity"])
-        actual = tool.public_recipient(identity)
+        actual = tool.public_recipient(identity, keygen=_keygen_path(keygen))
     except tool.RecoveryError as exc:
         raise ArchiveError("recovery_key_invalid") from exc
     if actual != recipient:
@@ -90,9 +100,14 @@ class Wallet:
     """Only used inside the broker process, next to an unlocked KWallet."""
 
     def __init__(
-        self, kwsecret="/home/raymondj/.local/bin/kwsecret", folder="ChatmailArchive"
+        self,
+        kwsecret="/home/raymondj/.local/bin/kwsecret",
+        folder="ChatmailArchive",
+        *,
+        age_keygen="/usr/bin/age-keygen",
     ):
         self.kwsecret, self.folder = kwsecret, folder
+        self.age_keygen = _keygen_path(age_keygen)
 
     def call(self, operation, **payload):
         ref = payload.get("ref", "")
@@ -187,7 +202,9 @@ class Wallet:
             return {"ref": ref, "public_key": base64.b64encode(public).decode("ascii")}
         if operation in ("recovery-key", "manifest-key"):
             identity = verified_identity(
-                self.call("get", ref=ref), payload.get("recipient")
+                self.call("get", ref=ref),
+                payload.get("recipient"),
+                keygen=self.age_keygen,
             )
             if operation == "recovery-key":
                 return {"identity": identity}
@@ -200,7 +217,7 @@ class Wallet:
             except tool.RecoveryError as exc:
                 raise ArchiveError("manifest_key_invalid") from exc
         if operation == "key":
-            identity = self._run(["/usr/bin/age-keygen"]).decode()
+            identity = self._run([self.age_keygen]).decode()
             recipient = next(
                 (
                     line.split(": ", 1)[1]

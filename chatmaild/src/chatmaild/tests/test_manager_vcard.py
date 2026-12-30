@@ -1,4 +1,4 @@
-"""Public vCard key parsing follows the pinned core 2.69 wire format."""
+"""Public vCard key parsing follows the pinned Core wire format."""
 
 import base64
 import hashlib

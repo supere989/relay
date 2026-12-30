@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .model import ArchiveError
 
-VERSION = "2.69.0"
+VERSION = "2.73.0"
 EPOCH = re.compile(r"[a-f0-9]{32}\Z")
 
 

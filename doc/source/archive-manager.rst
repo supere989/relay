@@ -23,7 +23,7 @@ Start in the separately configured archive service's accepted, protected private
 conversation and complete its SecureJoin verification. Use the app actually
 issued there by the bot. A forwarded file or a matching display name does not
 register another conversation or give it mailbox authority. The backend checks
-the protected Single chat, pinned key contact/public key, profile epoch and exact
+the accepted single chat, pinned SecureJoin public key, profile epoch and exact
 bot-originated outgoing app instance for every request. App ``role``, sender
 claims, ``selfAddr``, ``isAppSender`` and ``isBroadcast`` are never authority.
 
@@ -173,9 +173,11 @@ an unregistered app from a public bootstrap JSON file::
 This command creates only a new artifact; it does not configure a bot, send
 mail, pair an owner or register an app instance. Runtime issuance preallocates
 the instance inside guarded encrypted state, packages it, sends it using the
-official pinned RPC client/server 2.69.0, then registers the actual outgoing
-message ID and immutable app hash. It must not treat an independently built or
-forwarded artifact as registered.
+official pinned RPC client/server 2.73.0, then registers the actual outgoing
+message ID and immutable app hash. Core 2.73 enforces encryption for this send.
+Earlier already-registered instances passed the previous per-message encryption
+check. The worker continues to check the registered key, app and message pins
+for each operation. It refuses independently built or forwarded artifacts.
 
 The `container format <https://webxdc.org/docs/spec/format.html>`_ is a ZIP
 containing ``index.html``, ``manifest.toml`` and the local assets. The packager
@@ -194,8 +196,8 @@ Validation and analysis map
     flowchart LR
       encryptedState[Guarded gocryptfs state and inaccessible underlay] --> mountFence[Root attestation and kernel unique mount identity]
       mountFence --> sharedGuard[Shared SQLite and operation guards]
-      sharedGuard --> sdk[Official RPC 2.69 child]
-      sdk --> peer[Protected Single chat and SecureJoin key pin]
+      sharedGuard --> sdk[Official RPC 2.73 child]
+      sdk --> peer[Accepted single chat and SecureJoin key pin]
       peer --> pending[Atomic peer pin and durable pending issuance]
       pending --> claim[Reserved instance and exclusive claim]
       claim --> issuer[One background issuance worker]
@@ -221,7 +223,7 @@ Validation and analysis map
       outbox --> verify[Local NaCl verification worker]
       verify --> ui
 
-Observe and Audit reuse Store's existing ledger and ``chatmail-fsreport``
+Observe and Audit reuse Store's existing ledger and ``chatmail-expire``
 surface. Command queued/completed/refused/replayed/ID-conflict outcomes, pairing
 steps and expiry, peer-context changes, queue saturation/serial gaps, transport
 ambiguity/stalls, storage/attestation refusal and command duration have opaque
@@ -240,7 +242,7 @@ Distribute is not applicable: routing and bounded scheduling are deterministic;
 cryptographic randomness creates IDs and nonces, not behavioral choices.
 
 Renderer/simulator checks alone do not establish the service workflow. Acceptance
-requires at least one control from the actual packaged UI through real 2.69
+requires at least one control from the actual packaged UI through real 2.73
 encrypted profile messaging over isolated local SMTP/IMAP, the actual archive
 facade and a signed bot response. A synthetic mobile PNG is a preview, not that
 proof. Real Google consent, production deployment, native client external-link

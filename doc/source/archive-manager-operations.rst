@@ -2,7 +2,7 @@ Archive Manager operations
 ==========================
 
 Archive Manager is optional. It uses the official Python
-``deltachat-rpc-client==2.69.0`` with a separately installed, digest-checked
+``deltachat-rpc-client==2.73.0`` with a separately installed, digest-checked
 ``deltachat-rpc-server`` of exactly the same version. It does not replace or
 fork the relay's native mail services. The personal owner portal, explicit
 Drive consent, existing operator Drive authority, and existing GCS archive
@@ -253,10 +253,13 @@ changes or a fallback state directory to make shutdown succeed.
 Status, audit and limits
 ------------------------
 
-Use ``chatmail-fsreport --archive-config CONFIG`` for live guarded metrics.
+Use ``chatmail-expire --archive-config CONFIG`` with
+``CHATMAIL_EXPIRE_PROMPATH`` set for live guarded metrics.
 The legacy bare ``--archive-database`` path is a noncreating, nonmigrating
 read-only snapshot interface and refuses Manager/protected state or active
 journal/WAL state. It cannot provide live-writer consistency.
+Failed collection is logged with no configuration details and sets
+``chatmail_archive_metrics_available`` to zero.
 
 The existing ledger/metrics expose queue/refusal/replay/serial gaps, authority
 changes, pairing transitions and expiry, signing/publication and ambiguous

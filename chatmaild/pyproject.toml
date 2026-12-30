@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 backup = ["google-auth>=2.40,<3"]
-manager = ["deltachat-rpc-client==2.69.0", "cryptography>=44"]
+manager = ["deltachat-rpc-client==2.73.0", "cryptography>=44"]
 
 [tool.setuptools]
 include-package-data = true
@@ -31,7 +31,6 @@ doveauth = "chatmaild.doveauth:main"
 chatmail-metadata = "chatmaild.metadata:main"
 chatmail-expire = "chatmaild.expire:daily_expire_main"
 chatmail-quota-expire = "chatmaild.expire:quota_expire_main"
-chatmail-fsreport = "chatmaild.fsreport:main"
 lastlogin = "chatmaild.lastlogin:main"
 chatmail-archive = "chatmaild.backup.cli:main"
 chatmail-archive-manager = "chatmaild.backup.manager:main"

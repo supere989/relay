@@ -22,6 +22,9 @@ QuotaFileEntry = namedtuple("QuotaFileEntry", ("mtime", "quota_size", "path"))
 # Quota cleanup factor of max_mailbox_size. The mailbox is reset to this size.
 QUOTA_CLEANUP_FACTOR = 0.7
 
+# S= is uncompressed, and gzip shrinks encrypted messages by about 1.315.
+S_RATIO = 1.315
+
 # e.g. "cur/1775324677.M448978P3029757.exam,S=3235,W=3305:2,S"
 _dovecot_fn_rex = re.compile(r".+/(\d+)\..+,S=(\d+)")
 
@@ -69,7 +72,11 @@ class MailboxStat:
             path = f"{folderdir}/{name}"
             if name in ("cur", "new", "tmp"):
                 for msg_name in os_listdir_if_exists(path):
-                    entry = get_file_entry(f"{path}/{msg_name}")
+                    msg_path = f"{path}/{msg_name}"
+                    if m := _dovecot_fn_rex.match(f"{name}/{msg_name}"):
+                        entry = FileEntry(msg_path, int(m[1]), int(int(m[2]) / S_RATIO))
+                    else:
+                        entry = get_file_entry(msg_path)
                     if entry is not None:
                         self.messages.append(entry)
             elif os.path.isdir(path):
@@ -99,22 +106,24 @@ def scan_mailbox_messages(mbox):
     return messages
 
 
-def expire_to_target(mbox, target_bytes):
+def expire_to_target(mbox, target_bytes, dry=False, skip=()):
     messages = scan_mailbox_messages(mbox)
+    messages = [m for m in messages if str(mbox / m.path) not in skip]
     total_size = sum(m.quota_size for m in messages)
     # Keep recent 24 hours of messages protected from expiry because
     # likely something is wrong with interactions on that address
     # and quota-full signal can help the address owner's device to notice it
     undeletable_messages_cutoff = time.time() - (3600 * 24)
-    removed = 0
+    removed = []
     for entry in sorted(messages):
         if total_size <= target_bytes:
             break
         if entry.mtime > undeletable_messages_cutoff:
             break
-        (mbox / entry.path).unlink(missing_ok=True)
+        if not dry:
+            (mbox / entry.path).unlink(missing_ok=True)
         total_size -= entry.quota_size
-        removed += 1
+        removed.append(entry)
 
     return removed
 
@@ -123,7 +132,40 @@ def print_info(msg):
     print(msg, file=sys.stderr)
 
 
+CHATMAIL_VERSION_PATH = "/etc/chatmail-version"
+
+
+def read_chatmail_version(path):
+    """Return (commit, dirty) from the version file that cmdeploy writes."""
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return "unknown", "false"
+    commit = lines[0] if lines else "unknown"
+    # Lines after the commit hold the `git diff` of the deploying checkout.
+    dirty = "true" if len(lines) > 1 else "false"
+    return commit, dirty
+
+
+PROM_HELP = {
+    "storage_bytes": "Mailbox storage in bytes.",
+    "messages_bytes": "Sum of msg bytes >= threshold.",
+    "messages_count": "Number of msgs >= size threshold.",
+    "messages_age_bytes": "Sum of msg bytes older than N days.",
+    "accounts": "Number of accounts.",
+    "accounts_active": "Non-CI accounts active within N days.",
+    "expire_removed_mailboxes": "Mailboxes removed by the last run.",
+    "expire_removed_files": "Files removed by the last run.",
+    "expire_duration_seconds": "Duration of the last run.",
+    "expire_last_run_timestamp_seconds": "End of the last run.",
+    "version_info": "Deployed relay commit and whether it had local changes.",
+}
+
+
 class Expiry:
+    login_days = (1, 10, 30, 40, 80, 100, 150)
+    size_thresholds = (0, 100 * 1024, 512 * 1024, 1 << 20, 2 << 20, 5 << 20, 10 << 20)
+
     def __init__(self, config, dry, now, verbose):
         self.config = config
         self.dry = dry
@@ -134,12 +176,21 @@ class Expiry:
         self.del_files = 0
         self.all_files = 0
         self.start = time.time()
+        self.size_messages = self.size_extra = 0
+        self.num_ci_logins = self.num_all_logins = 0
+        self.login_buckets = dict.fromkeys(self.login_days, 0)
+        self.msg_bytes = dict.fromkeys(self.size_thresholds, 0)
+        self.msg_counts = dict.fromkeys(self.size_thresholds, 0)
+        self.msg_age_bytes = dict.fromkeys((1, 3, 7, 14), 0)
 
     def remove_mailbox(self, mboxdir):
         if self.verbose:
             print_info(f"removing {mboxdir}")
         if not self.dry:
-            shutil.rmtree(mboxdir)
+            shutil.rmtree(mboxdir, ignore_errors=True)
+            if os.path.exists(mboxdir):
+                print_info(f"could not fully remove {mboxdir}")
+                return
         self.del_mboxes += 1
 
     def remove_file(self, path, mtime=None):
@@ -154,6 +205,9 @@ class Expiry:
                 os.unlink(path)
             except FileNotFoundError:
                 print_info(f"file not found/vanished {path}")
+            except OSError as e:
+                print_info(f"could not remove {path}: {e}")
+                return
         self.del_files += 1
 
     def process_mailbox_stat(self, mbox):
@@ -187,14 +241,17 @@ class Expiry:
             else:
                 print_info(f"checking mailbox (no last_login) {mboxname}")
         self.all_files += len(mbox.messages)
+        removed_paths = set()
         for message in mbox.messages:
             if message.mtime < cutoff_mails:
                 self.remove_file(message.path, mtime=message.mtime)
+                removed_paths.add(message.path)
             elif message.size > 200000 and message.mtime < cutoff_large_mails:
                 # we only remove noticed large files (not unnoticed ones in new/)
                 parts = message.path.split("/")
                 if len(parts) >= 2 and parts[-2] == "cur":
                     self.remove_file(message.path, mtime=message.mtime)
+                    removed_paths.add(message.path)
             else:
                 continue
             changed = True
@@ -202,17 +259,39 @@ class Expiry:
         target_bytes = (
             self.config.max_mailbox_size_mb * 1024 * 1024 * QUOTA_CLEANUP_FACTOR
         )
-        removed = expire_to_target(Path(mbox.basedir), target_bytes)
+        removed = expire_to_target(
+            Path(mbox.basedir), target_bytes, dry=self.dry, skip=removed_paths
+        )
         if removed:
             changed = True
-            self.del_files += removed
+            self.del_files += len(removed)
+            removed_paths.update(f"{mbox.basedir}/{e.path}" for e in removed)
             if self.verbose:
                 print_info(
-                    f"quota-expire: removed {removed} message(s) from {mboxname}"
+                    f"quota-expire: removed {len(removed)} message(s) from {mboxname}"
                 )
 
         if changed:
             self.remove_file(f"{mbox.basedir}/maildirsize")
+
+        self.num_all_logins += 1
+        if mboxname.startswith("ci-"):
+            self.num_ci_logins += 1
+        else:
+            for days in self.login_buckets:
+                if mbox.last_login >= self.now - days * 86400:
+                    self.login_buckets[days] += 1
+        kept = [m for m in mbox.messages if m.path not in removed_paths]
+        for size in self.msg_bytes:
+            for msg in kept:
+                if msg.size >= size:
+                    self.msg_bytes[size] += msg.size
+                    self.msg_counts[size] += 1
+        for days in self.msg_age_bytes:
+            cutoff = self.now - days * 86400
+            self.msg_age_bytes[days] += sum(m.size for m in kept if m.mtime < cutoff)
+        self.size_messages += sum(m.size for m in kept)
+        self.size_extra += sum(entry.size for entry in mbox.extrafiles)
 
     def get_summary(self):
         return (
@@ -220,6 +299,46 @@ class Expiry:
             f"and {self.del_files} out of {self.all_files} files in existing mailboxes "
             f"in {time.time() - self.start:2.2f} seconds"
         )
+
+    def write_prom(self, path, archive_metrics=None):
+        end = time.time()
+        storage = dict(messages=self.size_messages, extra=self.size_extra)
+        storage["total"] = self.size_messages + self.size_extra
+        accounts = dict(all=self.num_all_logins, ci=self.num_ci_logins)
+        accounts["user"] = accounts["all"] - accounts["ci"]
+        help = dict(PROM_HELP)
+        tmp = f"{path}.tmp"
+        with open(tmp, "w") as f:
+
+            def gauge(name, values, label=None):
+                print(f"# HELP chatmail_{name} {help.pop(name)}", file=f)
+                print(f"# TYPE chatmail_{name} gauge", file=f)
+                for key, value in values.items() if label else [(None, values)]:
+                    labels = f'{{{label}="{key}"}}' if label else ""
+                    print(f"chatmail_{name}{labels} {value}", file=f)
+
+            gauge("storage_bytes", storage, "kind")
+            gauge("messages_bytes", self.msg_bytes, "min_size")
+            gauge("messages_count", self.msg_counts, "min_size")
+            gauge("messages_age_bytes", self.msg_age_bytes, "min_days")
+            gauge("accounts", accounts, "kind")
+            gauge("accounts_active", self.login_buckets, "days")
+            gauge("expire_removed_mailboxes", self.del_mboxes)
+            gauge("expire_removed_files", self.del_files)
+            gauge("expire_duration_seconds", f"{end - self.start:.2f}")
+            gauge("expire_last_run_timestamp_seconds", f"{end:.0f}")
+            commit, dirty = read_chatmail_version(CHATMAIL_VERSION_PATH)
+            print(f"# HELP chatmail_version_info {help.pop('version_info')}", file=f)
+            print("# TYPE chatmail_version_info gauge", file=f)
+            print(
+                f'chatmail_version_info{{commit="{commit}",dirty="{dirty}"}} 1', file=f
+            )
+            # The archive ledger exposes aggregate state and event counts only.
+            for name, value in sorted((archive_metrics or {}).items()):
+                if re.fullmatch(r"[a-z][a-z0-9_]*", name) and type(value) in (int, float):
+                    print(f"chatmail_archive_{name} {value}", file=f)
+        assert not help, f"unused PROM_HELP entries: {list(help)}"
+        os.replace(tmp, path)
 
 
 def daily_expire_main(args=None):
@@ -256,7 +375,19 @@ def daily_expire_main(args=None):
         action="store_true",
         help="actually remove all expired files and dirs",
     )
+    archive = parser.add_mutually_exclusive_group()
+    archive.add_argument(
+        "--archive-config",
+        help="Read aggregate metrics using the guarded archive configuration",
+    )
+    archive.add_argument(
+        "--archive-database",
+        help="Read aggregate metrics from an existing legacy archive database",
+    )
     args = parser.parse_args(args)
+    prompath = os.environ.get("CHATMAIL_EXPIRE_PROMPATH")
+    if not prompath and (args.archive_config or args.archive_database):
+        parser.error("archive metrics require CHATMAIL_EXPIRE_PROMPATH")
 
     config = read_config(args.chatmail_ini)
     now = time.time()
@@ -268,6 +399,31 @@ def daily_expire_main(args=None):
     for mailbox in iter_mailboxes(str(config.mailboxes_dir), maxnum=maxnum):
         exp.process_mailbox_stat(mailbox)
     print(exp.get_summary())
+    if prompath:
+        exp.write_prom(
+            prompath, read_archive_metrics(args.archive_config, args.archive_database)
+        )
+
+
+def read_archive_metrics(config_path, database_path):
+    if not (config_path or database_path):
+        return {}
+    try:
+        if config_path:
+            from chatmaild.backup.cli import load
+
+            _config, store, _credentials = load(config_path)
+            metrics = store.metrics()
+        else:
+            from chatmaild.backup.store import Store
+
+            metrics = Store.metrics_readonly(database_path)
+    except Exception:
+        # Optional archive state can be unavailable during mail maintenance.
+        # Expose the failed collection without printing paths or credentials.
+        print_info("archive metrics unavailable")
+        return {"metrics_available": 0}
+    return {**metrics, "metrics_available": 1}
 
 
 def quota_expire_main(args=None):
@@ -291,7 +447,7 @@ def quota_expire_main(args=None):
 
     target_bytes = args.target_mb * 1024 * 1024
 
-    removed_count = expire_to_target(args.mailbox_path, target_bytes)
+    removed_count = len(expire_to_target(args.mailbox_path, target_bytes))
     if removed_count:
         (args.mailbox_path / "maildirsize").unlink(missing_ok=True)
         print(

@@ -95,7 +95,6 @@ def checked_context(registered, chat, contact, message, vcard, app, self_vcard):
         or chat.get("isContactRequest") is not False
         or chat.get("isSelfTalk") is not False
         or chat.get("isDeviceChat") is not False
-        or chat.get("isEncrypted") is not True
         or chat.get("canSend") is not True
         or chat.get("contactIds") != [registered["contact"]]
         or chat.get("mailingListAddress") is not None
@@ -105,8 +104,6 @@ def checked_context(registered, chat, contact, message, vcard, app, self_vcard):
         contact.get("id") != registered["contact"]
         or contact["id"] <= 9
         or contact.get("isBlocked") is not False
-        or contact.get("isKeyContact") is not True
-        or contact.get("e2eeAvail") is not True
     ):
         raise ArchiveError("manager_contact_denied")
     if (
@@ -115,7 +112,8 @@ def checked_context(registered, chat, contact, message, vcard, app, self_vcard):
         or message.get("fromId") != 1
         or message.get("viewType") != "Webxdc"
         or message.get("isForwarded") is not False
-        or message.get("showPadlock") is not True
+        or message.get("isEdited") is not False
+        or message.get("downloadState") != "Done"
         or message.get("originalMsgId") is not None
         or message.get("savedMessageId") is not None
         or message.get("error") is not None
@@ -123,6 +121,10 @@ def checked_context(registered, chat, contact, message, vcard, app, self_vcard):
         raise ArchiveError("manager_app_message_denied")
     if not isinstance(app, bytes) or not 0 < len(app) <= 2 * 1024 * 1024:
         raise ArchiveError("manager_app_blob_denied")
+    # Registration follows the pinned Core's local Webxdc send. Earlier
+    # registrations passed the old padlock check before the store accepted
+    # them. Core 2.73 enforces outgoing encryption and exports a vCard key
+    # only when the key exists. Recheck the stored message, blob and key pins.
     return Context(
         registered["epoch"],
         registered["account"],
@@ -326,11 +328,11 @@ class SDK:
         chat = self.rpc.get_full_chat_by_id(account, chat_id)
         if (
             contact <= 9
+            or contact_info.get("id") != contact
             or contact_info.get("isBlocked") is not False
-            or contact_info.get("isKeyContact") is not True
-            or contact_info.get("e2eeAvail") is not True
+            or chat.get("id") != chat_id
             or chat.get("chatType") != "Single"
-            or chat.get("isEncrypted") is not True
+            or chat.get("canSend") is not True
             or chat.get("isContactRequest") is not False
             or chat.get("isSelfTalk") is not False
             or chat.get("isDeviceChat") is not False

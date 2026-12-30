@@ -212,7 +212,7 @@ def test_actual_delayed_child_metadata_denial_prevents_payload_operation(
             value = original(*args)
             value[
                 {
-                    "chat": "isEncrypted",
+                    "chat": "canSend",
                     "contact": "isBlocked",
                     "message": "isForwarded",
                 }[metadata]

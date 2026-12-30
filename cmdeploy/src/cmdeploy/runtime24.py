@@ -64,6 +64,11 @@ def render(config, runtime=None):
         raise ValueError("invalid relay mail root")
     if not 1 <= int(config.doveauth_http_port) <= 65535:
         raise ValueError("invalid local doveauth port")
+    if any(
+        not re.fullmatch(r"[A-Za-z0-9._-]+", name)
+        for name in config.disabled_usernames
+    ):
+        raise ValueError("invalid disabled username")
     directory = Path(__file__).with_name("dovecot")
     environment = Environment(
         undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True

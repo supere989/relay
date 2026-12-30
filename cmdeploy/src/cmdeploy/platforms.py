@@ -46,7 +46,7 @@ PACKAGE_PLANS = {
         "python-venv": None,
         "python-build": ("gcc", "python3-devel"),
         "postfix": ("postfix", "postfix-pcre"),
-        "opendkim": None,
+        "opendkim": ("opendkim",),
         "nginx": None,
         "acmetool": None,
     },

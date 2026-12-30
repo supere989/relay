@@ -1,7 +1,5 @@
 import datetime
 
-from . import remote
-
 
 def parse_zone_records(text):
     """Yield ``(name, ttl, rtype, rdata)`` from standard BIND-format text."""
@@ -15,12 +13,6 @@ def parse_zone_records(text):
             raise ValueError(f"Bad zone record line: {line!r}") from None
         name = name.rstrip(".")
         yield name, ttl, rtype.upper(), rdata
-
-
-def get_initial_remote_data(sshexec, mail_domain):
-    return sshexec.logged(
-        call=remote.rdns.perform_initial_checks, kwargs=dict(mail_domain=mail_domain)
-    )
 
 
 def check_initial_remote_data(remote_data, *, strict_tls=True, print=print):
@@ -68,7 +60,6 @@ def get_filled_zone_file(remote_data):
             "CAA",
             f'0 issue "letsencrypt.org;accounturi={remote_data["acme_account_url"]}"',
         )
-    append_record(f"_adsp._domainkey.{d}.", "TXT", '"dkim=discardable"')
     append_record(f"_submission._tcp.{d}.", "SRV", f"0 1 587 {d}.")
     append_record(f"_submissions._tcp.{d}.", "SRV", f"0 1 465 {d}.")
     append_record(f"_imap._tcp.{d}.", "SRV", f"0 1 143 {d}.")
@@ -77,15 +68,8 @@ def get_filled_zone_file(remote_data):
     return "\n".join(lines)
 
 
-def check_full_zone(sshexec, remote_data, out, zonefile) -> int:
-    """Check existing DNS records, optionally write them to zone file
-    and return (exitcode, remote_data) tuple."""
-
-    required_diff, recommended_diff = sshexec.logged(
-        remote.rdns.check_zonefile,
-        kwargs=dict(zonefile=zonefile, verbose=False),
-    )
-
+def report_zone_diff(remote_data, required_diff, recommended_diff, out) -> int:
+    """Print what rdns.check_zonefile found missing, return the exit code."""
     returncode = 0
     if required_diff:
         out.red("Please set required DNS entries at your DNS provider:\n")
@@ -103,7 +87,10 @@ def check_full_zone(sshexec, remote_data, out, zonefile) -> int:
         out("WARNING: these recommended DNS entries are not set:\n")
         for line in recommended_diff:
             out(line)
+    if adsp := remote_data.get("ADSP"):
+        out("WARNING: this obsolete DNS entry can be deleted:\n")
+        out(f"_adsp._domainkey.{remote_data['mail_domain']}.   TXT  {adsp}")
 
-    if not (recommended_diff or required_diff):
+    if not (recommended_diff or required_diff or adsp):
         out.green("Great! All your DNS entries are verified and correct.")
     return returncode

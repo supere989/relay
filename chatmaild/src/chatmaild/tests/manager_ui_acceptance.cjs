@@ -104,7 +104,7 @@ async function main() {
       await waitText(page, "#feedback", "confirmed this change");
       await waitText(page, "#archive-state", "turned off");
       assert.equal(outcome.binding_enabled, false, "actual facade binding was not committed off");
-      checks.push("actual packaged UI pause -> real 2.69 encrypted SMTP/IMAP update -> actual facade -> signed confirmation");
+      checks.push("actual packaged UI pause -> real 2.73 encrypted SMTP/IMAP update -> actual facade -> signed confirmation");
       const finished = await fetch(bridge + "/finish", {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({complete:true}), signal: AbortSignal.timeout(10000)});
       assert.equal(finished.status, 200);
       assert.equal((await finished.json()).complete, true);

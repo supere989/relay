@@ -75,7 +75,7 @@ def test_rpc_server_digest_precedes_version_execution(
     path.chmod(0o700)
     calls = []
     output = {"stdout": b"", "stderr": b""}
-    output[version_stream] = b"deltachat-rpc-server 2.69.0\n"
+    output[version_stream] = b"deltachat-rpc-server 2.73.0\n"
     monkeypatch.setattr(
         profile.subprocess,
         "run",

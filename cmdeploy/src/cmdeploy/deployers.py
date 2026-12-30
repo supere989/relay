@@ -12,6 +12,7 @@ from chatmaild.config import read_config
 from pyinfra import facts, host, logger
 from pyinfra.api import FactBase
 from pyinfra.facts import hardware
+from pyinfra.facts.files import Sha256File
 from pyinfra.facts.systemd import SystemdEnabled
 from pyinfra.operations import apt, files, pip, server, systemd
 
@@ -40,6 +41,8 @@ from .pins import IROH_ARTIFACTS, TURN_ARTIFACTS
 from .postfix.deployer import PostfixDeployer
 from .selfsigned.deployer import SelfSignedTlsDeployer
 from .www import build_webpages, find_merge_conflict, get_paths
+
+OLD_JOURNALD_SHA256 = "107c678516c972d5293a67386458fd4785d467cfa2f2b7174185e9a74e034be5"
 
 
 class Port(FactBase):
@@ -290,6 +293,18 @@ class LegacyRemoveDeployer(Deployer):
                 enabled=False,
             )
 
+        # chatmail-fsreport was folded into chatmail-expiry
+        timer = "chatmail-fsreport.timer"
+        if has_systemd() and host.get_fact(SystemdEnabled).get(timer):
+            systemd.service(
+                name=f"Disable {timer}",
+                service=timer,
+                running=False,
+                enabled=False,
+            )
+        self.remove_file(f"/etc/systemd/system/{timer}")
+        self.remove_file("/etc/systemd/system/chatmail-fsreport.service")
+
 
 def check_config(config):
     mail_domain = config.mail_domain
@@ -359,7 +374,15 @@ class IrohDeployer(Deployer):
 
 class JournaldDeployer(Deployer):
     def configure(self):
-        self.put_file("journald.conf", "/etc/systemd/journald.conf")
+        self.put_file("90-volatile-logging.conf", "/etc/systemd/journald.conf.d/90-volatile-logging.conf")
+        if host.get_fact(Sha256File, "/etc/systemd/journald.conf") == OLD_JOURNALD_SHA256:
+            server.shell(
+                name="Restore Debian's journald.conf",
+                commands=[
+                    "rm /etc/systemd/journald.conf",
+                    "DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall -o Dpkg::Options::=--force-confmiss systemd",
+                ],
+            )
 
     def activate(self):
         self.ensure_service("systemd-journald.service")
@@ -375,8 +398,6 @@ class ChatmailVenvDeployer(Deployer):
             "lastlogin",
             "chatmail-expire",
             "chatmail-expire.timer",
-            "chatmail-fsreport",
-            "chatmail-fsreport.timer",
         )
 
     def install(self):
@@ -548,7 +569,7 @@ def deploy_chatmail(config_path: Path, disable_mail: bool, website_only: bool) -
     all_deployers = [
         ChatmailDeployer(config),
         LegacyRemoveDeployer(),
-        FiltermailDeployer(),
+        FiltermailDeployer(config),
         JournaldDeployer(),
         UnboundDeployer(config),
         TurnDeployer(bare_host),
@@ -557,7 +578,7 @@ def deploy_chatmail(config_path: Path, disable_mail: bool, website_only: bool) -
         WebsiteDeployer(config),
         ChatmailVenvDeployer(config),
         MtastsDeployer(),
-        *([] if config.ipv4_relay else [OpendkimDeployer(bare_host)]),
+        OpendkimDeployer(),
         # Dovecot should be started before Postfix
         # because it creates authentication socket
         # required by Postfix.

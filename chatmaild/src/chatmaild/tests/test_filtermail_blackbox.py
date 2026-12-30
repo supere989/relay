@@ -47,6 +47,8 @@ def test_one_mail(
     make_config, make_popen, smtpserver, maildata, filtermail_mode, monkeypatch
 ):
     monkeypatch.setenv("PYTHONUNBUFFERED", "1")
+    # The readiness message is emitted at INFO by the current Rust binary.
+    monkeypatch.setenv("RUST_LOG", "info")
     # DKIM is tested by cmdeploy tests.
     monkeypatch.setenv("FILTERMAIL_SKIP_DKIM", "1")
     smtp_inject_port = 20025

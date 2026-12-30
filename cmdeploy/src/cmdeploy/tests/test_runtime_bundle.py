@@ -98,6 +98,8 @@ def test_runtime_requires_exact_build_hash_and_all_contracts(tmp_path):
     regression = tmp_path / "regression.json"
     result = {
         "profile": ID,
+        "relay_oid": profile["relay_oid"],
+        "relay_profile_sources": profile["relay_profile_sources"],
         "build_manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "passed": 20,
         "synthetic_only": True,
@@ -114,6 +116,8 @@ def test_runtime_requires_exact_build_hash_and_all_contracts(tmp_path):
     assert not report["deployable"]
     for key, value in (
         ("build_manifest_sha256", "wrong"),
+        ("relay_oid", "a" * 40),
+        ("relay_profile_sources", {}),
         ("contracts", {}),
         ("failed", 1),
     ):
@@ -137,6 +141,48 @@ def test_changed_rpm_missing_module_storage_and_signer_rejected(tmp_path):
     rpm.write_bytes(b"changed payload")
     with pytest.raises(ValueError, match="RPM bytes"):
         verify(profile, path, rpm)
+
+
+def test_synthetic_reconciliation_receipt_preserves_production_hold(tmp_path):
+    profile, path, rpm, _ = setup_bundle(tmp_path)
+    reconciliation = {
+        "legacy_baseline_messages": 2,
+        "accepted_after_cutover": 2,
+        "reconciled_messages": 2,
+        "uidvalidity_uid_flags_date_and_payload_preserved": True,
+        "legacy_restart_readback_passed": True,
+        "candidate_maildir_unchanged": True,
+        "scope": "one preexisting INBOX, contiguous append only",
+    }
+    receipt = {
+        "profile": ID,
+        "relay_oid": profile["relay_oid"],
+        "relay_profile_sources": profile["relay_profile_sources"],
+        "build_manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "passed": 21,
+        "synthetic_only": True,
+        "external_network": False,
+        "production_ready": False,
+        "contracts": dict.fromkeys(CONTRACTS, True),
+        "storage_transition": {"postwrite_reconciliation": reconciliation},
+        "rollback_extension_sha256": "a" * 64,
+        "rollback_helper_sha256": "b" * 64,
+        "augmented_harness_sha256": "c" * 64,
+    }
+    regression = tmp_path / "rollback-regression.json"
+    regression.write_text(json.dumps(receipt))
+    evidence = verify(profile, path, rpm, regression)
+    assert evidence["synthetic_postwrite_reconciliation"] == reconciliation
+    source = facts(profile)
+    source["build_evidence"] = evidence
+    report = check(profile, source, NOW)
+    assert not report["deployable"]
+    assert "production storage transition and post-write rollback require operator review" in report["unresolved"]
+
+    reconciliation["reconciled_messages"] = 1
+    regression.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="rollback reconciliation evidence"):
+        verify(profile, path, rpm, regression)
 
 
 def test_stale_failed_missing_inventory_or_changed_fact_receipt_is_unknown(tmp_path):
